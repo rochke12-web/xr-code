@@ -679,13 +679,14 @@ type Msg = { role: "user" | "assistant"; content: string };
 
 // ---- all-in-one chat brain (server-side only — never shipped to the browser) ----
 
-// the brain's engine: Kimi AI primary (user directive — "update to kimi ai").
-// kimi-k2 takes every request; if it's throttled or absent on the gateway, the
-// chain walks the emergency lanes — GLM (the original first model) first, then
-// dpsk / glm-4.6 / argon. GLM still powers the vision preprocessor, so
-// photo/video attachments still get described.
-const PRIMARY = "kimi-k2"; // Kimi AI — the new primary engine
-const GLM_FIRST = "glm-4.5-flash"; // the original first model — first fallback lane
+// the brain's engine: GLM primary (user directive — "USE GLM AND ETC FREE
+// MODELS"). glm-4.5-flash — the original first model — takes every request;
+// if it's throttled the chain walks the free fleet — kimi / dpsk / glm-4.6 /
+// argon. GLM still powers the vision preprocessor, so photo/video attachments
+// still get described.
+const PRIMARY = "glm-4.5-flash"; // GLM — the original first model, default brain
+const GLM_FIRST = "glm-4.5-flash"; // same lane id — stays in the fallback list for non-GLM picks
+const KIMI_K2 = "kimi-k2"; // Kimi AI — selectable, rides second in the free fleet
 
 // ---- Prime Gateway (owner's personal gateway, Anthropic-style) ----
 // Three selectable engines ride this gateway; everything else keeps the Z.ai
@@ -701,7 +702,7 @@ const PRIME_VISION = "prime-vision"; // vision-tuned
 // the gateway) instead of silently dropping to Auto.
 const PRIME_MODELS = new Set([PRIME_FLAG, PRIME_FLASH, PRIME_VISION, "prime-v1-vision"]);
 
-const KNOWN_MODELS = new Set([PRIMARY, GLM_FIRST, "glm-4.6", PRIME_FLAG, PRIME_FLASH, PRIME_VISION, "prime-v1-vision"]);
+const KNOWN_MODELS = new Set([PRIMARY, GLM_FIRST, KIMI_K2, "glm-4.6", PRIME_FLAG, PRIME_FLASH, PRIME_VISION, "prime-v1-vision"]);
 
 // ---- Studio text ladder (gen.pollinations.ai) — the arena ranking ----
 // The ONLY text gateway reachable from Vercel: the z.ai gateway and the prime
@@ -839,7 +840,7 @@ async function plChat(
 // quota buckets: when the primary's bucket is dry another family often has
 // headroom. A dead lane 429s in ~100ms (a missing model 404s in ~200ms), so
 // probing them is nearly free. Tried in order; the first live one answers.
-const FALLBACK_MODELS = [GLM_FIRST, "dpsk-4.1-flash", "dpsk-4.1", "glm-4.6", "argon-1.0"];
+const FALLBACK_MODELS = [KIMI_K2, GLM_FIRST, "dpsk-4.1-flash", "dpsk-4.1", "glm-4.6", "argon-1.0"];
 
 // ---- OpenRouter — every model on one OpenAI-compatible endpoint ----
 // "for my every fields use openrouter every model possible": every text field
@@ -873,13 +874,15 @@ const OR_RANKING: Record<string, string> = {
   "or:haiku": "anthropic/claude-haiku-5.5",
   "or:mistral": "mistralai/mistral-large-4-0",
 };
-// the default lane order = the leaderboard itself, Elo high → low. Three rungs
-// (not all ten) so the chain still fits the request window; each keyed lane
-// that 429s costs ~100ms. Keyless → never attached, behavior unchanged.
+// the keyed OpenRouter rungs are the FREE fleet only (user directive — "USE
+// GLM AND ETC FREE MODELS"): GLM rides the Z.ai gateway lanes for free, these
+// two :free catalog models (verified live 2026-11-27) catch overflow. Premium
+// arena picks stay reachable by explicit "or:<catalog id>" selection — never
+// by default, they 402/429 on a dry key and stretch the "busy · retrying…"
+// window.
 const ARENA_CHAIN = [
-  "or:google/gemini-4-carbon", // #1 · 1538.9
-  "or:anthropic/claude-opus-5.5", // #4 · 1514.1
-  "or:google/gemini-4-argon", // #2 · 1527.7
+  "or:google/gemma-4-31b-it:free", // free · live
+  "or:google/gemma-4-26b-a4b-it:free", // free · live
 ];
 // "or:<anything>" → the raw catalog id ("every model possible"); aliases resolve
 // through the ranking. Everything else → null (not an OpenRouter pick).
@@ -1293,7 +1296,7 @@ export async function POST(req: Request) {
     TOOL_RULES +
     (mode === "agent" ? AGENT_SEARCH_RULE : "");
   const lastUser = [...safe].reverse().find(m => m.role === "user");
-  // one brain, one engine: Kimi AI primary, always
+  // one brain, one engine: GLM primary, always
   const wanted = typeof body?.model === "string" ? body.model.trim() : "";
   const chosen = orResolve(wanted) // OpenRouter picks — "or:<any catalog id>"
     ? wanted
@@ -1513,10 +1516,10 @@ export async function POST(req: Request) {
   // honest outage bubble.
   const plPick = plResolve(chosen);
   const orPick = orResolve(chosen);
-  // OpenRouter default rungs = the LMArena leaderboard ("just use the default
-  // models that arena ai leaderboard"): keyed, the top-Elo models lead every
-  // non-OR pick chain and the rest of the fleet catches the misses; keyless
-  // they never attach (no wasted calls against the free nets).
+  // GLM leads every chain ("USE GLM AND ETC FREE MODELS"): the default pick is
+  // glm-4.5-flash on the Z.ai gateway (free, ~1s), then the free fleet, the
+  // keyless pollinations lane, and keyed free OpenRouter rungs last. Premium
+  // arena models are explicit picks only — never default rungs.
   const OR_RUNGS = OR_KEY() ? ARENA_CHAIN : [];
   const chain: string[] = orPick
     ? [chosen, ...ARENA_CHAIN, PL_FREE, ...FALLBACK_MODELS] // OpenRouter pick leads; leaderboard + free net catch a dead/dry key
@@ -1524,7 +1527,7 @@ export async function POST(req: Request) {
       ? [`pl:${plPick}`, PL_FREE, ...OR_RUNGS]
       : PRIME_MODELS.has(chosen)
         ? [chosen, ...OR_RUNGS, PL_FREE, ...FALLBACK_MODELS]
-        : [...OR_RUNGS, PL_FREE, chosen, ...FALLBACK_MODELS.filter(m => m !== chosen), PRIME_FLASH];
+        : [chosen, ...FALLBACK_MODELS.filter(m => m !== chosen), PL_FREE, ...OR_RUNGS, PRIME_FLASH];
   // QnA IS the search engine: the arena's top real search model leads the walk
   // (its Google grounding rides along via googleContext); keyless it fails in
   // ms and the free fleet answers.
