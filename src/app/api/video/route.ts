@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { verifyRequest } from "../../../lib/request-auth";
 import { mediaOverLimit, addMedia } from "../../../lib/xrstore";
 import { runVideoJob } from "../../../lib/video-inline";
+import { startVideoGen } from "../../../lib/videogen";
 import { ON_VERCEL, saveAssetBytes } from "../../../lib/asset-store";
 import { MASTER_EMAIL } from "../../../lib/admin";
 import fs from "fs";
@@ -35,6 +36,9 @@ const OUTAGE_TEXT =
 // lands. Every hop is short → fits any function timeout.
 const PL_KEY = () => process.env.POLLINATIONS_KEY || "";
 const PL_BASE = "https://gen.pollinations.ai";
+// $0 film lane — the 24/7 sandbox mirror (space-z.ai) can reach the z.ai
+// gateway, which Vercel egress cannot; Vercel forwards jobs there.
+const MIRROR_BASE = process.env.VIDEO_MIRROR || "https://preview-chat-caecb24c-b927-48e1-93b7-2fa2e52b34a9.space-z.ai";
 const PL_HEADERS = (key: string): Record<string, string> => ({
   authorization: `Bearer ${key}`,
   Referer: "https://xr-code.vercel.app",
@@ -68,7 +72,8 @@ const VIDEO_RANKING: Record<string, string> = {
   "seedance-1.0-lite": "bytedance/seedance-2.0-mini",
   "cogvideox-3": "", // retired → default
 };
-const VIDEO_DEFAULT = "google/gemini-omni-1.2-flash"; // arena #1
+const VIDEO_DEFAULT = "alibaba/wan-3.0"; // user directive: Wan AI films first
+const VIDEO_FALLBACK = "minimax/minimax-h3-max"; // …MiniMax Hailuo catches a wan miss
 function videoResolve(wanted: string): string {
   const w = String(wanted || "").trim();
   if (!w || w === "auto") return VIDEO_DEFAULT;
@@ -160,8 +165,14 @@ export async function POST(req: Request) {
     const model = videoResolve(reqModel);
 
     // ---- studio lane first: pollinations async video (works from Vercel) ----
+    // Wan is the default engine; an explicit non-wan pick films on its own
+    // engine, a wan miss (or auto) gets one MiniMax retry before giving up.
     if (PL_KEY()) {
-      const start = await plStart(prompt, model);
+      let start = await plStart(prompt, model);
+      if (!start.bytes && !start.jobId && model === VIDEO_DEFAULT) {
+        console.error("[video] wan start failed:", start.err, "— retrying on minimax");
+        start = await plStart(prompt, VIDEO_FALLBACK);
+      }
       if (start.bytes) {
         const url = await saveAssetBytes(start.bytes, "video/mp4");
         const usage = await addMedia(uid, "videos", 1); // counted only on success
@@ -170,18 +181,57 @@ export async function POST(req: Request) {
         // the render lives on the studio's side — the client polls ?pl=1&id=…
         return NextResponse.json({ ok: true, pending: true, jobId: start.jobId, engine: "pollinations-studio" });
       }
-      console.error("[video] studio lane failed:", start.err, "— falling to gateway");
-      if (ON_VERCEL) {
-        // the gateway below is a network wall from Vercel — fail clean and fast
-        return NextResponse.json({ ok: false, nokey: true, error: "studio lane: " + start.err }, { status: 502 });
-      }
-    } else if (ON_VERCEL) {
-      // no key on Vercel: every video lane is unreachable — say so in ms
-      return NextResponse.json({
-        ok: false, nokey: true,
-        error: "The film studio needs a key — the engine moved to a new studio host. Images still work.",
-      }, { status: 503 });
+      console.error("[video] studio lane failed:", start.err, "— falling to free lanes");
+    } else if (!ON_VERCEL) {
+      console.error("[video] no studio key — filming on the free gateway ladder");
     }
+
+    // ---- $0 lane: the z.ai gateway via the 24/7 sandbox mirror ----
+    // The gateway is a network wall from Vercel egress but wide open from the
+    // sandbox, so on Vercel the whole job (auth cookie + guest headers
+    // included) forwards to the mirror's own /api/video, which creates a
+    // gateway task on the free ladder and hands back a ticket. The mirror
+    // itself runs the gateway block below directly.
+    if (ON_VERCEL) {
+      const fwd = await fetch(MIRROR_BASE + "/api/video", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          cookie: req.headers.get("cookie") || "",
+          ...Object.fromEntries([...req.headers].filter(([k]) => k.startsWith("x-"))),
+        },
+        body: JSON.stringify({
+          prompt, model: reqModel, duration: 5,
+          withAudio: body?.withAudio === true, size: "1280x720",
+          image_url: imageUrl || undefined,
+        }),
+        signal: AbortSignal.timeout(55000),
+      }).catch(() => null);
+      const mj = fwd ? (await fwd.json().catch(() => null)) as Record<string, unknown> | null : null;
+      if (mj?.ok && (mj.url || mj.jobId)) {
+        return NextResponse.json({ ...mj, engine: (mj.engine as string) || "gateway-free" });
+      }
+      console.error("[video] mirror lane failed:", fwd?.status, String(mj?.error || "").slice(0, 120));
+      return NextResponse.json(
+        mj?.limit
+          ? { ok: true, limit: true, text: mj.text, engine: "gateway-free" }
+          : { ok: false, nokey: true, error: "The free engines are busy right now — give it a minute and film again." },
+        { status: mj?.limit ? 200 : 502 }
+      );
+    }
+
+    // mirror/dev path: no studio key — create the gateway task (≤30s, free
+    // ladder) and hand back a ticket the client polls via ?pl=1. Wan picks map
+    // to the free ladder: the gateway serves no wan/minimax ids (probed 11-28).
+    const gwPick = model === VIDEO_DEFAULT ? "auto" : reqModel;
+    const g = await startVideoGen(prompt, body?.withAudio === true, gwPick, uid, isMaster);
+    if (g?.tid) {
+      return NextResponse.json({ ok: true, pending: true, jobId: g.tid, engine: "gateway-free" });
+    }
+    if (g?.limit) {
+      return NextResponse.json({ ok: true, limit: true, text: g.limit, engine: "gateway-free" });
+    }
+    console.error("[video] gateway lane failed — falling to the slow inline pipeline");
 
     const size = SIZES.has(String(body?.size || "")) ? String(body?.size) : "1280x720";
     // 5s/720p finishes in ~155s — fits the 300s function cap. 10s/1080p runs 300s+
@@ -239,28 +289,49 @@ export async function GET(req: Request) {
   // Vercel) and only then count it against the daily allowance.
   if (url.searchParams.get("pl") === "1") {
     const plid = url.searchParams.get("id") || "";
-    if (!/^[A-Za-z0-9._-]{6,80}$/.test(plid) || !PL_KEY())
+    if (!/^[A-Za-z0-9._-]{6,80}$/.test(plid))
       return NextResponse.json({ ok: false, error: "bad studio job" }, { status: 400 });
-    try {
-      const r = await fetch(`${PL_BASE}/v1/jobs/${plid}/result`, {
-        headers: PL_HEADERS(PL_KEY()), redirect: "follow", signal: AbortSignal.timeout(15000),
-      });
-      if (r.status === 200 && /^video\//.test(r.headers.get("content-type") || "")) {
-        const buf = Buffer.from(await r.arrayBuffer());
-        if (buf.length < 10000) return NextResponse.json({ ok: true, pending: true, jobId: plid });
-        const save = await saveAssetBytes(buf, "video/mp4");
-        const usage = await addMedia(uid, "videos", 1).catch(() => null);
-        return NextResponse.json({
-          ok: true, url: save, engine: "pollinations-studio",
-          usage: usage ? { used: usage.videos, day: usage.day } : undefined,
+    // Studio job first (when keyed); a 404 means the id is a gateway-free
+    // ticket → the gateway is unreachable from Vercel, so the poll proxies to
+    // the mirror's /api/video-status (ONE gateway query per call, ≤20s).
+    if (PL_KEY()) {
+      try {
+        const r = await fetch(`${PL_BASE}/v1/jobs/${plid}/result`, {
+          headers: PL_HEADERS(PL_KEY()), redirect: "follow", signal: AbortSignal.timeout(15000),
         });
+        if (r.status === 200 && /^video\//.test(r.headers.get("content-type") || "")) {
+          const buf = Buffer.from(await r.arrayBuffer());
+          if (buf.length < 10000) return NextResponse.json({ ok: true, pending: true, jobId: plid });
+          const save = await saveAssetBytes(buf, "video/mp4");
+          const usage = await addMedia(uid, "videos", 1).catch(() => null);
+          return NextResponse.json({
+            ok: true, url: save, engine: "pollinations-studio",
+            usage: usage ? { used: usage.videos, day: usage.day } : undefined,
+          });
+        }
+        if (r.status === 404 && ON_VERCEL) {
+          // not a studio job — fall through to the gateway-free proxy below
+        } else {
+          const j = (await r.json().catch(() => null)) as { status?: string; state?: string } | null;
+          return NextResponse.json({ ok: true, pending: true, jobId: plid, status: j?.status || j?.state || r.status });
+        }
+      } catch (e) {
+        // a poll blip must never kill the job — the client just tries again
+        return NextResponse.json({ ok: true, pending: true, jobId: plid, note: String((e as Error)?.message || e).slice(0, 80) });
       }
-      const j = (await r.json().catch(() => null)) as { status?: string; state?: string } | null;
-      return NextResponse.json({ ok: true, pending: true, jobId: plid, status: j?.status || j?.state || r.status });
-    } catch (e) {
-      // a poll blip must never kill the job — the client just tries again
-      return NextResponse.json({ ok: true, pending: true, jobId: plid, note: String((e as Error)?.message || e).slice(0, 80) });
     }
+    if (ON_VERCEL) {
+      const pr = await fetch(`${MIRROR_BASE}/api/video-status?tid=${encodeURIComponent(plid)}`, {
+        headers: { cookie: req.headers.get("cookie") || "" },
+        signal: AbortSignal.timeout(20000),
+      }).catch(() => null);
+      const pj = pr ? (await pr.json().catch(() => null)) as Record<string, unknown> | null : null;
+      if (pj?.url) return NextResponse.json({ ok: true, url: pj.url, cover: pj.cover, engine: "gateway-free" });
+      if (pj?.failed || pj?.error) return NextResponse.json({ ok: false, error: "render failed — film again in a minute", engine: "gateway-free" });
+      if (pj?.ok) return NextResponse.json({ ok: true, pending: true, jobId: plid });
+      return NextResponse.json({ ok: false, error: "free engine unreachable — try again" }, { status: 502 });
+    }
+    return NextResponse.json({ ok: false, error: "bad studio job" }, { status: 400 });
   }
 
   const id = url.searchParams.get("id") || "";
