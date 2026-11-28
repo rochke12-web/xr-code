@@ -72,8 +72,8 @@ const VIDEO_RANKING: Record<string, string> = {
   "seedance-1.0-lite": "bytedance/seedance-2.0-mini",
   "cogvideox-3": "", // retired → default
 };
-const VIDEO_DEFAULT = "alibaba/wan-3.0"; // user directive: Wan AI films first
-const VIDEO_FALLBACK = "minimax/minimax-h3-max"; // …MiniMax Hailuo catches a wan miss
+const VIDEO_DEFAULT = "minimax/minimax-h3-max"; // user directive: MiniMax films first
+const VIDEO_FALLBACK = "alibaba/wan-3.0"; // …Wan AI catches a minimax miss, then the $0 lane
 function videoResolve(wanted: string): string {
   const w = String(wanted || "").trim();
   if (!w || w === "auto") return VIDEO_DEFAULT;
@@ -165,12 +165,12 @@ export async function POST(req: Request) {
     const model = videoResolve(reqModel);
 
     // ---- studio lane first: pollinations async video (works from Vercel) ----
-    // Wan is the default engine; an explicit non-wan pick films on its own
-    // engine, a wan miss (or auto) gets one MiniMax retry before giving up.
+    // MiniMax is the default engine; an explicit non-minimax pick films on its
+    // own engine, a minimax miss (or auto) gets one Wan retry before the $0 lane.
     if (PL_KEY()) {
       let start = await plStart(prompt, model);
       if (!start.bytes && !start.jobId && model === VIDEO_DEFAULT) {
-        console.error("[video] wan start failed:", start.err, "— retrying on minimax");
+        console.error("[video] minimax start failed:", start.err, "— retrying on wan");
         start = await plStart(prompt, VIDEO_FALLBACK);
       }
       if (start.bytes) {

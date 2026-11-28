@@ -69,6 +69,10 @@ const ENHANCERS = ["glm-4.5-flash", "dpsk-4.1-flash", "kimi-k2", "glm-4.6"];
 // races just that lane (+ the free lane as a silent backup so a pick can
 // never hard-fail).
 const PAINTERS: (string | undefined)[] = [
+  // user directive: Qwen paints photos — qwen fleet leads, full walk behind
+  "qwen-image-3",               // newest qwen painter (verified keyless 11-28)
+  "qwen-image-2.1-turbo",       // fast qwen backup
+  "qwen-image-2.1-pro",
   "wan-2.7-image",              // 11.7s @512 — fastest verified
   "grok-imagein-image",         // 11.8s
   "gemini-2.5-flash-image",     // nano banana flash

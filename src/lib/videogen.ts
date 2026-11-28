@@ -20,9 +20,11 @@ async function getZAI(): Promise<InstanceType<typeof ZAI.create> | null> {
   }
 }
 
-// VIDEO_MODEL ladder — free-tier video models from the arena leaderboard
-// (2026-11-22), best score first; the gateway default is the proven last rung.
+// VIDEO_MODEL ladder — user directive: MiniMax films first, then the arena
+// leaderboard free-tier defaults (2026-11-22); the gateway default is the
+// proven last rung. Ladder is fail-open: every miss walks to the next rung.
 const VIDEO_MODELS: (string | undefined)[] = [
+  "minimax-h3",                 // MiniMax Hailuo — films first
   "grok-imagine-video-1.5",
   "skyreels-v4",
   "muse-video",
@@ -76,7 +78,7 @@ export async function startVideoGen(
         if (msg.includes("429")) {
           return { limit: "The video engines are rate-limited right now — give it a minute and ask again." };
         }
-        break; // invalid model / hard error → next rung of the ladder
+        continue; // invalid model / hard error → next rung of the ladder (fail-open)
       }
     }
     return null;
