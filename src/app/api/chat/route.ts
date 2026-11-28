@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import ZAI from "z-ai-web-dev-sdk";
 import { createZai } from "../../../lib/zai-config";
 import type { VisionMessage } from "z-ai-web-dev-sdk";
-import { saveAsset, saveAssetBytes, makeZip } from "../../../lib/asset-store";
+import { saveAsset, saveAssetBytes, makeZip, ON_VERCEL } from "../../../lib/asset-store";
 import { produceBinary } from "../../../lib/xrbuild";
 import { firebaseDb, verifiedGoogleSession, firebaseConfigured } from "../../../lib/firebase-server";
 import { reserveDailyMessage } from "../../../lib/daily-message-policy.mjs";
@@ -38,6 +38,9 @@ const gatewaySick = () => Date.now() < GATEWAY_SICK_UNTIL;
 let REQ_END = 0;
 const pastDeadline = () => REQ_END > 0 && Date.now() > REQ_END;
 const leftMs = () => Math.max(0, REQ_END - Date.now());
+// $0 brain lane — the 24/7 sandbox mirror reaches the z.ai gateway (GLM free),
+// which Vercel egress cannot; Vercel forwards the whole chat there.
+const MIRROR_BASE = process.env.VIDEO_MIRROR || "https://preview-chat-caecb24c-b927-48e1-93b7-2fa2e52b34a9.space-z.ai";
 type ZAIClient = Awaited<ReturnType<typeof ZAI.create>>;
 async function getZAI(): Promise<ZAIClient | null> {
   if (ZAI_DEAD) return null;
@@ -1202,14 +1205,20 @@ export async function POST(req: Request) {
     }
     try {
       const id = guestIdentity(req);
-      const gq = await reserveGuestMessage(firebaseDb(), id.gid, new Date());
-      if (!gq.allowed) {
-        return NextResponse.json({
-          ok: false, error: gq.reason, guest: true, limit: true,
-          guest_usage: { used: gq.count, limit: gq.limit, day: gq.day },
-        }, { status: 429 });
+      if (req.headers.get("x-xr-via")) {
+        // forwarded from Vercel's mirror lane — Vercel reserved this device's
+        // message already; derive the uid only, never double-count
+        guest = { gid: id.gid, used: 0, limit: 0 };
+      } else {
+        const gq = await reserveGuestMessage(firebaseDb(), id.gid, new Date());
+        if (!gq.allowed) {
+          return NextResponse.json({
+            ok: false, error: gq.reason, guest: true, limit: true,
+            guest_usage: { used: gq.count, limit: gq.limit, day: gq.day },
+          }, { status: 429 });
+        }
+        guest = { gid: id.gid, used: gq.count, limit: gq.limit };
       }
-      guest = { gid: id.gid, used: gq.count, limit: gq.limit };
     } catch (e) {
       // fail-open ONLY when Firebase isn't configured at all (local dev /
       // missing env) — that used to 503 and read as "busy · retrying…".
@@ -1223,20 +1232,24 @@ export async function POST(req: Request) {
     }
   } else {
     master = (user.email || "").toLowerCase() === MASTER_EMAIL;
-    try {
-      if (!master) {
-        const quota = await reserveDailyMessage(firebaseDb(), user.uid, new Date(), user.email);
-        if (!quota.allowed) return NextResponse.json({ ok: false, error: quota.reason }, { status: quota.reason === 'disabled' ? 403 : 429 });
-      }
-    } catch (e) {
-      // surface the REAL storage error in the server logs — a silent 503 here was
-      // indistinguishable from an engine outage ("busy · retrying…" forever).
-      // Missing Firebase config (local dev) fails OPEN instead of 503.
-      if (!firebaseConfigured()) {
-        console.warn("[chat] Firebase not configured — quota check skipped (fail-open)");
-      } else {
-        console.error("[chat] quota reserve failed:", String((e as Error)?.message || e).slice(0, 300));
-        return NextResponse.json({ ok: false, error: "quota_unavailable" }, { status: 503 });
+    // forwarded from the Vercel mirror lane — Vercel already gated quota; a
+    // second reserve here would double-count every member message
+    if (!req.headers.get("x-xr-via")) {
+      try {
+        if (!master) {
+          const quota = await reserveDailyMessage(firebaseDb(), user.uid, new Date(), user.email);
+          if (!quota.allowed) return NextResponse.json({ ok: false, error: quota.reason }, { status: quota.reason === 'disabled' ? 403 : 429 });
+        }
+      } catch (e) {
+        // surface the REAL storage error in the server logs — a silent 503 here was
+        // indistinguishable from an engine outage ("busy · retrying…" forever).
+        // Missing Firebase config (local dev) fails OPEN instead of 503.
+        if (!firebaseConfigured()) {
+          console.warn("[chat] Firebase not configured — quota check skipped (fail-open)");
+        } else {
+          console.error("[chat] quota reserve failed:", String((e as Error)?.message || e).slice(0, 300));
+          return NextResponse.json({ ok: false, error: "quota_unavailable" }, { status: 503 });
+        }
       }
     }
   }
@@ -1251,7 +1264,7 @@ export async function POST(req: Request) {
   //    quiet heads-up per session ("allowance running low · resets 00:00 UTC").
   // 3) done() sweeps each response's tally into the bucket; errors never add,
   //    so exhaustion is always earned by real answers, never by failures.
-  if (overLimit(uid).over)
+  if (!req.headers.get("x-xr-via") && overLimit(uid).over)
     return NextResponse.json({
       ok: true,
       limit: true,
@@ -1260,6 +1273,29 @@ export async function POST(req: Request) {
         "You've used up today's " + (guest ? "guest" : "account") + " token allowance — it resets at 00:00 UTC. " +
         "Your chats are saved and safe; send your message again after the reset.",
     });
+  // ---- $0 mirror lane: forward the whole chat to the sandbox (GLM free) ----
+  // The gateway is unreachable from Vercel egress, so the reply is FILMED on
+  // the mirror: auth cookie + guest headers ride along, the mirror runs its
+  // own full walk (grounding included) and ships the finished reply verbatim.
+  // Any mirror failure falls through to the local walk below — never an error.
+  if (ON_VERCEL) {
+    const fwd = await fetch(MIRROR_BASE + "/api/chat", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-xr-via": "mirror-forward",
+        cookie: req.headers.get("cookie") || "",
+        ...Object.fromEntries([...req.headers].filter(([k]) => k.startsWith("x-"))),
+      },
+      body: JSON.stringify(body ?? {}),
+      signal: AbortSignal.timeout(50000),
+    }).catch(() => null);
+    const mj = fwd ? (await fwd.json().catch(() => null)) as Record<string, unknown> | null : null;
+    if (mj?.ok && typeof mj.text === "string" && mj.text.trim()) {
+      return NextResponse.json({ ...mj, via: "mirror" });
+    }
+    console.error("[chat] mirror lane failed:", fwd?.status, String(mj?.error || "").slice(0, 120), "— local walk continues");
+  }
   // every successful exit goes through done() so the spent tokens land in the id's bucket
   const done = (o: Record<string, unknown>) => {
     try {

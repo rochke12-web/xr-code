@@ -123,8 +123,10 @@ export async function POST(req: Request) {
   const uid = gv.uid || "";
   const isMaster = (gv.email || "").toLowerCase() === MASTER_EMAIL;
 
-  // the master account films without a daily cap (usage still tallied)
-  const q = isMaster
+  // the master account films without a daily cap (usage still tallied);
+  // forwarded films (x-xr-via) were already gated on Vercel — never double-count
+  const viaMirror = req.headers.get("x-xr-via") === "mirror-forward";
+  const q = isMaster || viaMirror
     ? { over: false, used: 0, limit: 0, day: "" }
     : await mediaOverLimit(uid, "video");
   if (q.over) {
@@ -197,6 +199,7 @@ export async function POST(req: Request) {
         method: "POST",
         headers: {
           "content-type": "application/json",
+          "x-xr-via": "mirror-forward",
           cookie: req.headers.get("cookie") || "",
           ...Object.fromEntries([...req.headers].filter(([k]) => k.startsWith("x-"))),
         },
