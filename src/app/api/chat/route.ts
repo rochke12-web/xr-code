@@ -478,7 +478,10 @@ function googleVerbatim(q: string, items: SearchItem[]): string | null {
         // forecast tables / truncation junk ("71° · Hazy ; … Read more") are
         // fragments, not answers — punish them hard
         const table = /…|Read more|-°F|\|/.test(sn) ? -8 : 0;
-        return { x, score: nums * 3 + nowish + direct + sentence + fresh + table + (sn && sn !== x.name ? 2 : 0) };
+        // site descriptions ("GOLDPRICE.ORG - The number 1 web site for …")
+        // are SEO boilerplate, not Google's answer — punish them too
+        const junk = /(web ?site|official site|welcome to|home page|click here|subscribe|follow us)/i.test(sn) ? -6 : 0;
+        return { x, score: nums * 3 + nowish + direct + sentence + fresh + table + junk + (sn && sn !== x.name ? 2 : 0) };
       })
       .sort((a, b) => b.score - a.score);
     if (scored[0] && scored[0].score > 2) it = scored[0].x;
@@ -497,7 +500,7 @@ function googleVerbatim(q: string, items: SearchItem[]): string | null {
   if (!answer) {
     const fig = items
       .map(x => ({ s: clean(String(x.snippet || "")), x }))
-      .find(t => t.s && t.s !== t.x.name && t.s.length > 40 && /\d/.test(t.s) && !/Read more$/.test(t.s));
+      .find(t => t.s && t.s !== t.x.name && t.s.length > 40 && /\d/.test(t.s) && !/Read more$/.test(t.s) && !/(web ?site|official site|welcome to|home page)/i.test(t.s));
     if (fig) answer = fig.s;
   }
   // No real snippet anywhere → null: a bare news headline is NOT Google's

@@ -1,0 +1,20 @@
+{
+ "id": "clean-tech",
+ "title": "Clean Tech",
+ "family": "Kinetic Type",
+ "fonts": [
+  "800 60px \"Inter Tight\"",
+  "500 30px \"Inter Tight\"",
+  "600 30px \"Inter Tight\"",
+  "700 30px \"Inter Tight\"",
+  "700 20px \"JetBrains Mono\"",
+  "800 60px \"Noto Sans Devanagari\"",
+  "600 60px \"Noto Sans Devanagari\"",
+  "400 60px \"Noto Sans Devanagari\""
+ ],
+ "demo_duration": 20.0,
+ "demo_still": 8.6,
+ "has_aroll": false,
+ "any_aspect": true,
+ "any_language": true
+}

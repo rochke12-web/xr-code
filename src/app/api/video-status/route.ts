@@ -6,6 +6,7 @@
 import { NextResponse } from "next/server";
 import { verifyRequest } from "@/lib/request-auth";
 import { pollVideoGen } from "@/lib/videogen";
+import { storyBrainPoll, storyBrainCount } from "@/lib/video-brain";
 
 export async function GET(req: Request) {
   const v = await verifyRequest(req);
@@ -14,6 +15,13 @@ export async function GET(req: Request) {
   const tid = new URL(req.url).searchParams.get("tid") || "";
   if (!/^[A-Za-z0-9_-]{6,120}$/.test(tid))
     return NextResponse.json({ ok: false, error: "bad ticket" }, { status: 400 });
+  // story-brain tickets (sb-*) — the film lives in this box's job store; the
+  // daily video count lands on SUCCESS, same as the gateway lane
+  if (tid.startsWith("sb-")) {
+    const r = await storyBrainPoll(tid, v.uid);
+    if (r.done && r.url) await storyBrainCount(v.uid);
+    return NextResponse.json({ ok: true, ...r });
+  }
   const r = await pollVideoGen(tid, v.uid);
   return NextResponse.json({ ok: true, ...r });
 }

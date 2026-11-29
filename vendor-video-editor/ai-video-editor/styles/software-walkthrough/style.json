@@ -1,0 +1,20 @@
+{
+ "id": "software-walkthrough",
+ "title": "Software Walkthrough",
+ "family": "Screen and UI",
+ "fonts": [
+  "700 30px \"DM Sans\"",
+  "600 30px \"DM Sans\"",
+  "500 30px \"DM Sans\"",
+  "400 30px \"DM Sans\"",
+  "500 20px \"DM Mono\"",
+  "700 60px \"Noto Sans Devanagari\"",
+  "500 60px \"Noto Sans Devanagari\"",
+  "400 60px \"Noto Sans Devanagari\""
+ ],
+ "demo_duration": 19.5,
+ "demo_still": 10.9,
+ "has_aroll": false,
+ "any_aspect": true,
+ "any_language": true
+}

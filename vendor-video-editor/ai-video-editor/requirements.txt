@@ -1,0 +1,5 @@
+faster-whisper>=1.1
+av>=11,<14
+playwright>=1.40
+numpy
+pillow

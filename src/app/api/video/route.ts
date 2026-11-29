@@ -3,6 +3,7 @@ import { verifyRequest } from "../../../lib/request-auth";
 import { mediaOverLimit, addMedia } from "../../../lib/xrstore";
 import { runVideoJob } from "../../../lib/video-inline";
 import { startVideoGen } from "../../../lib/videogen";
+import { storyBrainStart, storyBrainPoll, storyBrainCount } from "../../../lib/video-brain";
 import { ON_VERCEL, saveAssetBytes } from "../../../lib/asset-store";
 import { MASTER_EMAIL } from "../../../lib/admin";
 import fs from "fs";
@@ -223,6 +224,27 @@ export async function POST(req: Request) {
       );
     }
 
+    // ---- story-brain lane — the uploaded ai-video-editor engine films first ----
+    // GLM writes story.js motion graphics, headless chromium draws every frame,
+    // ffmpeg renders the mp4 — $0, no paid quota, no engine keys. Runs ONLY on
+    // this mirror (the toolchain lives on this box); Vercel reaches it through
+    // the mirror forward above and polls back via /api/video-status. A busy
+    // studio (one film at a time) falls to the gateway ladder untouched.
+    if (!ON_VERCEL) {
+      const bSize = String(body?.size || "");
+      const sbAspect = bSize === "1080x1920" ? "9:16" : bSize === "1024x1024" ? "1:1" : "16:9";
+      const sbDur = Number(body?.duration) >= 10 ? Number(body?.duration) : 24;
+      const sb = storyBrainStart(prompt, {
+        aspect: sbAspect,
+        duration: sbDur,
+        style: typeof body?.style === "string" ? body.style : undefined,
+      });
+      if (sb) {
+        return NextResponse.json({ ok: true, pending: true, jobId: sb, engine: "story-brain" });
+      }
+      console.error("[video] story-brain busy — filming on the gateway ladder");
+    }
+
     // mirror/dev path: no studio key — create the gateway task (≤30s, free
     // ladder) and hand back a ticket the client polls via ?pl=1. Wan picks map
     // to the free ladder: the gateway serves no wan/minimax ids (probed 11-28).
@@ -322,6 +344,16 @@ export async function GET(req: Request) {
         // a poll blip must never kill the job — the client just tries again
         return NextResponse.json({ ok: true, pending: true, jobId: plid, note: String((e as Error)?.message || e).slice(0, 80) });
       }
+    }
+    if (plid.startsWith("sb-") && !ON_VERCEL) {
+      // story-brain ticket — resolve it here on the mirror (the film lives in
+      // this box's job store). On Vercel the ON_VERCEL proxy below forwards the
+      // same poll to the mirror's /api/video-status, whose sb- branch answers.
+      const r = await storyBrainPoll(plid, uid);
+      if (r.done && r.url) await storyBrainCount(uid);
+      if (r.done) return NextResponse.json({ ok: true, url: r.url, engine: "story-brain" });
+      if (r.failed) return NextResponse.json({ ok: false, error: r.error || "render failed — film again in a minute", engine: "story-brain" });
+      return NextResponse.json({ ok: true, pending: true, jobId: plid, engine: "story-brain" });
     }
     if (ON_VERCEL) {
       const pr = await fetch(`${MIRROR_BASE}/api/video-status?tid=${encodeURIComponent(plid)}`, {
