@@ -67,44 +67,78 @@ function overRate(): boolean {
   return n > 20;
 }
 
-function pythonBin(): string {
-  return "python3"; // the video brain's renderer runs the same interpreter
+// the detached dev server's PATH often misses the venv (/home/z/.venv/bin) —
+// its bare `python3` resolves to the system python which has NO playwright and
+// dies with ImportError in ~40ms. Probe once for an interpreter that can
+// actually render, cache the pick.
+const PY_CANDIDATES = [
+  process.env.XR_PYTHON || "",
+  "python3",
+  "/home/z/.venv/bin/python3",
+  "/usr/local/bin/python3",
+  "/usr/bin/python3",
+].filter(Boolean);
+let PY_BIN: string | null = null;
+
+function probePython(bin: string): Promise<boolean> {
+  return new Promise(resolve => {
+    try {
+      execFile(bin, ["-c", "import playwright"], { timeout: 6_000 }, err => resolve(!err));
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+async function pythonBinPlayable(): Promise<string> {
+  if (PY_BIN) return PY_BIN;
+  for (const c of PY_CANDIDATES) {
+    if (await probePython(c)) {
+      PY_BIN = c;
+      return c;
+    }
+  }
+  PY_BIN = PY_CANDIDATES[0]; // none playable — fail fast at the spawn like before
+  return PY_BIN;
 }
 
 function runPython(q: string): Promise<SerpOut> {
   return new Promise(resolve => {
-    try {
-      execFile(
-        pythonBin(),
-        [SERP_SCRIPT, q],
-        { timeout: 45_000, maxBuffer: 10 * 1024 * 1024, windowsHide: true },
-        (err, stdout) => {
-          if (err && !stdout) {
-            // ENOENT (no python) or missing script or timeout — no chromium on this host
-            resolve({ ok: false, items: [], error: String((err as Error)?.message || err || "python failed").slice(0, 120) });
-            return;
-          }
-          try {
-            const line = String(stdout).trim().split("\n").filter(Boolean).pop() || "";
-            const j = JSON.parse(line) as Partial<SerpOut>;
-            if (j?.ok) {
-              resolve({
-                ok: true,
-                aiov: String(j.aiov || ""),
-                featured: String(j.featured || ""),
-                items: Array.isArray(j.items) ? j.items.slice(0, 8) : [],
-              });
-            } else {
-              resolve({ ok: false, wall: /wall|unusual/i.test(String(j?.error || "")), items: [] });
+    void (async () => {
+      const bin = await pythonBinPlayable();
+      try {
+        execFile(
+          bin,
+          [SERP_SCRIPT, q],
+          { timeout: 45_000, maxBuffer: 10 * 1024 * 1024, windowsHide: true },
+          (err, stdout) => {
+            if (err && !stdout) {
+              // ENOENT (no python) or missing script or timeout — no chromium on this host
+              resolve({ ok: false, items: [], error: String((err as Error)?.message || err || "python failed").slice(0, 120) });
+              return;
             }
-          } catch {
-            resolve({ ok: false, items: [] });
+            try {
+              const line = String(stdout).trim().split("\n").filter(Boolean).pop() || "";
+              const j = JSON.parse(line) as Partial<SerpOut>;
+              if (j?.ok) {
+                resolve({
+                  ok: true,
+                  aiov: String(j.aiov || ""),
+                  featured: String(j.featured || ""),
+                  items: Array.isArray(j.items) ? j.items.slice(0, 8) : [],
+                });
+              } else {
+                resolve({ ok: false, wall: /wall|unusual/i.test(String(j?.error || "")), items: [], error: String(j?.error || "").slice(0, 120) });
+              }
+            } catch {
+              resolve({ ok: false, items: [] });
+            }
           }
-        }
-      );
-    } catch {
-      resolve({ ok: false, items: [] });
-    }
+        );
+      } catch {
+        resolve({ ok: false, items: [], error: "spawn failed: " + bin });
+      }
+    })();
   });
 }
 
