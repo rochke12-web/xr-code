@@ -5,6 +5,7 @@
 // policy as asset-dir.ts: hosted standalone cwd is .next/standalone → ../../db;
 // local dev cwd is the project root → ./db; XR_DATA_DIR always wins.
 import fs from "fs";
+import os from "os";
 import path from "path";
 
 export const DAILY_TOKEN_LIMIT = 10_000_000; // user directive: 10M tokens/day per account
@@ -25,8 +26,18 @@ function baseDir(): string {
 
 export function subdir(name: string): string {
   const dir = path.join(baseDir(), name);
-  fs.mkdirSync(dir, { recursive: true });
-  return dir;
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  } catch {
+    // read-only platform FS (Aliyun FC / serverless) — degrade to /tmp so a
+    // store touch answers instead of raw-500-ing the whole route (every 500
+    // rendered as endless "busy · retrying…" in the client). Usage/chats reset
+    // on cold starts there; a working degraded store beats a dead app.
+    const alt = path.join(os.tmpdir(), "xr-data", name);
+    try { fs.mkdirSync(alt, { recursive: true }); } catch {}
+    return alt;
+  }
 }
 
 // uid is strictly whitelisted — nothing else can ever become
