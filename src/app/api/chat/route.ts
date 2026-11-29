@@ -535,11 +535,19 @@ async function qnaGooglePaste(q: string, req: Request, left: () => number): Prom
           cookie: req.headers.get("cookie") || "",
         },
         signal: AbortSignal.timeout(45_000),
-      }).catch(() => null);
+      }).catch((e: unknown) => {
+        // visible in the runtime logs — a silent null hid WHY the mirror leg
+        // failed (DNS / connect wall / timeout) and tier 2 looked like a bug
+        console.error("[qna-serp] forward fetch failed:", String((e as Error)?.message || e).slice(0, 140));
+        return null;
+      });
       const fj = fwd ? ((await fwd.json().catch(() => null)) as SerpOut | null) : null;
+      if (fwd && !fj?.ok) {
+        console.error("[qna-serp] forward answered ok:", fj?.ok, "wall:", fj?.wall, "status:", fwd.status);
+      }
       if (fj?.ok) serp = fj;
-    } catch {
-      /* mirror unreachable — tier 2 answers */
+    } catch (e) {
+      console.error("[qna-serp] forward threw:", String((e as Error)?.message || e).slice(0, 140));
     }
   }
   if (serp?.ok && ((serp.aiov || "").trim() || (serp.featured || "").trim() || (serp.items?.length ?? 0) > 0)) {
