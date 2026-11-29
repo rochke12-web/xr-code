@@ -455,7 +455,7 @@ type SearchItem = { name: string; snippet: string; url: string; date?: string };
 // Google's answer, copy-pasted. The top result's title + snippet ship
 // word-for-word with its link, followed by the runner-up results — no model
 // synthesis in between. (Koder keeps the synthesized grounded brain.)
-function googleVerbatim(q: string, items: SearchItem[]): string | null {
+function googleVerbatim(q: string, items: SearchItem[]): { candidates: { answer: string; url: string }[] } | null {
   // pick the result that actually ANSWERS, not merely headlines: for rate /
   // price / number questions the winning snippet is the one carrying a figure
   // (news headlines like "price rises by Rs 500" have no rate in them and
@@ -493,20 +493,108 @@ function googleVerbatim(q: string, items: SearchItem[]): string | null {
   // "copy paste the answer of google, copy exact" — when the snippet IS the
   // answer sentence (temperature / rate figures), ship only the snippet;
   // headlines-only results (snippet === name) fall back to the headline.
-  let answer = snip && snip !== it.name && clean(snip).length > 40 ? clean(snip) : "";
-  // hunt the rest of the pool for a figure-bearing answer snippet — SNIPPETS
-  // ONLY: news items ride snippet === name (a headline), and a headline with a
-  // digit in it ("Part 1 … massive budget") is still not an answer
-  if (!answer) {
-    const fig = items
-      .map(x => ({ s: clean(String(x.snippet || "")), x }))
-      .find(t => t.s && t.s !== t.x.name && t.s.length > 40 && /\d/.test(t.s) && !/Read more$/.test(t.s) && !/(web ?site|official site|welcome to|home page)/i.test(t.s));
-    if (fig) answer = fig.s;
+  // paste candidates, best first: the picked snippet, then any other real
+  // snippet in the pool — each gets a shot at yielding the FULL answer from
+  // its own page before the bare snippet ships. Headlines (snippet === name)
+  // and SEO boilerplate stay banned; a bare news headline is NOT Google's
+  // answer → null lets the caller fall to the grounded brain.
+  const pool = items
+    .map(x => ({ s: clean(String(x.snippet || "")), x }))
+    .filter(t => t.s && t.s !== t.x.name && t.s.length > 40 && !/Read more$/.test(t.s) && !/(web ?site|official site|welcome to|home page)/i.test(t.s));
+  const primary = snip && snip !== it.name && clean(snip).length > 40 ? clean(snip) : "";
+  const ranked = [
+    ...(primary ? [{ answer: primary, url: it.url }] : []),
+    ...pool
+      .filter(t => t.x.url !== it.url)
+      .sort((a, b) => (/\d/.test(b.s) ? 1 : 0) - (/\d/.test(a.s) ? 1 : 0))
+      .map(t => ({ answer: t.s, url: t.x.url })),
+  ];
+  return ranked.length ? { candidates: ranked.slice(0, 5) } : null;
+}
+
+// QnA paste, completed: the SERP snippet stops mid-sentence ("… became the"),
+// so the FULL answer is pulled from the result's own page. The snippet anchors
+// the hunt — the complete sentences on the page that contain it ship
+// word-for-word, never model-written. Meta description is the fallback when
+// the page's layout doesn't carry the snippet's exact wording.
+async function answerFromPage(url: string, snippet: string): Promise<string | null> {
+  let html: string | null = null;
+  for (let tries = 0; tries < 2 && !html; tries++) { // wikipedia 429s the shared egress — one polite retry
+    html = await fetchPage(url, 8000);
+    if (!html && tries === 0) await new Promise(r => setTimeout(r, 1200));
   }
-  // No real snippet anywhere → null: a bare news headline is NOT Google's
-  // answer ("… Recreates 'Luv Kush' Song … - INDIA New England News" answers
-  // nothing) — the caller falls through to the grounded brain instead.
-  return answer || null;
+  if (!html || html.length < 500) {
+    console.error("[qna-page] fetch failed:", String(url).slice(0, 90));
+    return null;
+  }
+  // strip script/style CONTENT first — stripTags only removes tags, and the
+  // text inside <style>/<script> (keyframes, selectors) read as prose otherwise
+  const bodyHtml = html
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<(script|style|noscript|svg|template)[\s\S]*?<\/\1>/gi, " ");
+  const text = stripTags(bodyHtml);
+  if (text.length < 400) {
+    console.error("[qna-page] page too thin:", String(url).slice(0, 90));
+    return null;
+  }
+  const low = text.toLowerCase();
+  const snip = snippet.replace(/\s+/g, " ").trim();
+  let at = -1;
+  for (const cut of [110, 70, 40, 30]) { // snippets paraphrase lightly — shrink the anchor until it matches
+    if (snip.length < cut) continue;
+    at = low.indexOf(snip.slice(0, cut).toLowerCase());
+    if (at >= 0) break;
+  }
+  if (at >= 0) {
+    // start AT the snippet's own first sentence — pre-context on real pages is
+    // often nav junk ("Buy Gold | Sell Gold The current price of gold is…")
+    let end = Math.min(text.length, at + snip.length);
+    for (let k = 0; k < 2 && end < at + 620; k++) { // two more complete sentences past the snippet
+      const nxt = text.indexOf(". ", end);
+      if (nxt < 0) break;
+      const piece = text.slice(end, nxt + 1).trim(); // captions, credits and fragments stop the ride
+      if (piece.length < 30 || piece.length > 220 || /^[\d\s.,%°:]+$/.test(piece) || /&[a-z]+;|©|photo by|browse and|sources|all rights/i.test(piece)) break;
+      end = nxt + 1;
+    }
+    let para = text.slice(at, Math.min(end, at + 640));
+    if (!/[.!?]["”»)]?\s*$/.test(para)) { // the cap can land mid-sentence — never ship a half sentence
+      const cutTo = para.lastIndexOf(". ");
+      if (cutTo > 30) para = para.slice(0, cutTo + 1);
+    }
+    para = para.replace(/\s+\S*$/, "").replace(/\s+Sources?\s*$/i, "").trim(); // never cut mid-word
+    const letters = (para.match(/[A-Za-z\u00C0-\u024F]/g) || []).length;
+    // nav soup / image-caption junk reads as text too — demand real prose
+    if (para.length > snip.length + 15 && letters / para.length > 0.6 && !/[©»]|>>|&[a-z]+;/i.test(para) && (para.match(/\|/g) || []).length < 2) return para;
+  }
+  console.error("[qna-page] no prose anchor:", String(url).slice(0, 90));
+  return null;
+}
+
+// every qna paste ends at a sentence boundary — whether the text came from a
+// page pull, a meta blurb or Google's own snippet, any half sentence
+// ("… became the", "… parts of the") is cut back to the last real sentence end
+function sentenceCut(s: string): string {
+  const s2 = s.trim();
+  const re = /[.!?]["”»)]?/g;
+  let last = -1, m;
+  while ((m = re.exec(s2))) {
+    if (re.lastIndex >= 40) last = re.lastIndex; // keep at least one real sentence
+    if (re.lastIndex >= s2.length) break;
+  }
+  if (last < 0 || last >= s2.length) return s2; // already whole
+  return s2.slice(0, last);
+}
+
+// last-resort full text: the site's own meta description — complete sentences
+// by design (SEO blurbs), still a copy-paste, never model-written
+async function metaFromPage(url: string): Promise<string | null> {
+  const html = await fetchPage(url, 7000);
+  if (!html) return null;
+  const m = html.match(/<meta[^>]+(?:name|property)=["'](description|og:description|twitter:description)["'][^>]*content=["']([^"']{40,400})["']/i)
+    || html.match(/<meta[^>]+content=["']([^"']{40,400})["'][^>]*(?:name|property)=["'](?:description|og:description|twitter:description)["']/i);
+  const txt = m ? decodeEntities(m[2] || m[1]).replace(/\s+/g, " ").trim() : "";
+  if (!txt || /[©»]|>>/.test(txt) || (txt.match(/\|/g) || []).length > 1) return null;
+  return txt;
 }
 
 const SEARCH_UA =
@@ -1405,11 +1493,23 @@ export async function POST(req: Request) {
         // verbatim paste when the pool holds a real answer snippet; null
         // (bare headlines only) → the grounded brain answers from the
         // attached search block in the app's own words.
-        const verbatim = googleVerbatim(searchQuery(safe), lastSearch);
-        if (verbatim) {
+        const v = googleVerbatim(searchQuery(safe), lastSearch);
+        if (v) {
+          // the SERP snippet truncates mid-sentence — finish the paste on the
+          // result's own pages: walk the candidates until one yields the
+          // complete sentences, then the site's own meta description, and only
+          // if nothing yields does Google's bare snippet ship (still a pure
+          // copy-paste at every rung — never model text)
+          let text: string | null = null;
+          const pasteDeadline = Date.now() + 30_000; // the POST must stay inside the function window
+          for (const c of v.candidates) {
+            text = await answerFromPage(c.url, c.answer);
+            if (text || Date.now() > pasteDeadline) break;
+          }
+          if (!text && Date.now() < pasteDeadline + 8000) text = await metaFromPage(v.candidates[0].url);
           return done({
             ok: true,
-            text: verbatim,
+            text: sentenceCut(text || v.candidates[0].answer),
             engine: "google-search",
             mode,
           });
