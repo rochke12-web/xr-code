@@ -80,8 +80,8 @@ function runPython(q: string): Promise<SerpOut> {
         { timeout: 45_000, maxBuffer: 10 * 1024 * 1024, windowsHide: true },
         (err, stdout) => {
           if (err && !stdout) {
-            // ENOENT (no python) or timeout — no chromium on this host
-            resolve({ ok: false, items: [] });
+            // ENOENT (no python) or missing script or timeout — no chromium on this host
+            resolve({ ok: false, items: [], error: String((err as Error)?.message || err || "python failed").slice(0, 120) });
             return;
           }
           try {

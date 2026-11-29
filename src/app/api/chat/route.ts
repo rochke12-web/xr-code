@@ -520,16 +520,20 @@ function googleVerbatim(q: string, items: SearchItem[]): { candidates: { answer:
 // VERBATIM — no model touches a character (user directive: "exactly copy
 // pasting google search answers"). null → Google is walled/down and the
 // plain ladder (tier 2) answers instead.
-async function qnaGooglePaste(q: string, req: Request, left: () => number): Promise<{ paste: string; fwdErr: string } | null> {
+async function qnaGooglePaste(q: string, req: Request, left: () => number): Promise<{ paste: string; fwdErr: string; trace: string }> {
   let serp: SerpOut | null = null;
   let fwdErr = "";
+  let fwdTried = false;
+  const trace = (s: string) => s;
   try {
     serp = await runSerp(q);
-  } catch {
+  } catch (e) {
     serp = null;
+    fwdErr = "runSerp threw: " + String((e as Error)?.message || e).slice(0, 100);
   }
-  console.error("[qna-serp] local runSerp:", serp?.ok, "| leftMs:", left());
+  let t = `local=${serp ? (serp.ok ? (serp.cached ? "cache-hit" : "ok") : "fail") : "null"}/${serp?.error || "-"} left=${left()}`;
   if (!serp?.ok && left() > 15_000) {
+    fwdTried = true;
     try {
       const fwd = await fetch(MIRROR_BASE + "/api/serp?q=" + encodeURIComponent(q), {
         headers: {
@@ -555,11 +559,15 @@ async function qnaGooglePaste(q: string, req: Request, left: () => number): Prom
       fwdErr = String((e as Error)?.message || e).slice(0, 140);
       console.error("[qna-serp] forward threw:", fwdErr);
     }
+    t += ` fwd(${fwdTried ? "ran" : "skip"})=${fwdErr || (serp?.ok ? "ok" : "?")}`;
+  } else if (!serp?.ok) {
+    t += " fwd-skip(low-time)";
   }
   if (serp?.ok && ((serp.aiov || "").trim() || (serp.featured || "").trim() || (serp.items?.length ?? 0) > 0)) {
-    return { paste: serpPaste(q, serp), fwdErr };
+    return { paste: serpPaste(q, serp), fwdErr, trace: t };
   }
-  return null;
+  t += ` final=${serp?.ok ? "ok-but-empty" : "fail"}`;
+  return { paste: "", fwdErr, trace: trace(t) };
 }
 
 // every qna tier-2 paste ends at a sentence boundary — any half sentence
@@ -1477,7 +1485,7 @@ export async function POST(req: Request) {
         if (hit?.paste) {
           return done({ ok: true, text: hit.paste, engine: "google-search", mode, serp: 1 });
         }
-        qnaFwdErr = hit?.fwdErr || "tier1 missed";
+        qnaFwdErr = (hit?.fwdErr || "tier1 missed") + " | " + (hit?.trace || "no-trace");
       }
       const grounded = await googleContext(q2);
       lastSearch = grounded.items;
