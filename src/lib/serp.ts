@@ -124,14 +124,22 @@ export async function runSerp(q: string): Promise<SerpOut> {
   const cache = readJson<CacheMap>(CACHE_FILE, {});
   const hit = cache[key];
   if (hit && Date.now() - hit.ts < CACHE_TTL) {
+    console.error("[serp] cache hit:", !!hit.aiov, "featured:", !!hit.featured, "items:", hit.items?.length || 0);
     return { ok: true, aiov: hit.aiov, featured: hit.featured, items: hit.items, cached: true };
   }
 
   const state = readJson<State>(STATE_FILE, { wallUntil: 0 });
-  if (state.wallUntil > Date.now()) return { ok: false, wall: true, items: [] };
-  if (overRate()) return { ok: false, items: [] };
+  if (state.wallUntil > Date.now()) {
+    console.error("[serp] wall cooldown active — skipping render");
+    return { ok: false, wall: true, items: [] };
+  }
+  if (overRate()) {
+    console.error("[serp] rate cap hit — skipping render");
+    return { ok: false, items: [] };
+  }
 
   const out = await runPython(query);
+  console.error("[serp] python:", out.ok, "wall:", out.wall || false, "items:", out.items?.length || 0, "err:", out.error || "");
   if (out.ok) {
     cache[key] = { ts: Date.now(), aiov: out.aiov || "", featured: out.featured || "", items: out.items };
     writeJson(CACHE_FILE, pruneCache(cache));

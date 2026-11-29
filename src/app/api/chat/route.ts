@@ -528,6 +528,7 @@ async function qnaGooglePaste(q: string, req: Request, left: () => number): Prom
   } catch {
     serp = null;
   }
+  console.error("[qna-serp] local runSerp:", serp?.ok, "| leftMs:", left());
   if (!serp?.ok && left() > 15_000) {
     try {
       const fwd = await fetch(MIRROR_BASE + "/api/serp?q=" + encodeURIComponent(q), {
