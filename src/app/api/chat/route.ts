@@ -1078,6 +1078,45 @@ async function spendLane(
   return r;
 }
 
+// ---- ARENA RACING — every lane fires at once, the first real answer wins
+// outright, and slow/dry lanes are absorbed in the background. The serial walk
+// burned each dead lane's full timeout before the next lane even started,
+// stretching replies toward the request deadline the client renders as
+// endless "busy · retrying…". Now the reply is as fast as the healthiest lane
+// can think — and one dry engine never blocks the pool. Every lane already
+// carries its own timeout + the request deadline, so the race can never
+// outlive the function window; a quota heat just loses the race.
+async function raceChain(
+  engines: string[],
+  sys: string,
+  msgs: { role: "user" | "assistant"; content: string }[],
+  tally: { n: number }
+): Promise<{ text: string; engine: string } | null> {
+  const lanes = [...new Set(engines)].filter(Boolean);
+  if (!lanes.length) return null;
+  return new Promise((resolve) => {
+    let pending = lanes.length, settled = false;
+    const finish = (win: { text: string; engine: string } | null) => {
+      if (!settled) {
+        settled = true;
+        clearInterval(poll);
+        resolve(win);
+      }
+    };
+    const poll = setInterval(() => { if (pastDeadline()) finish(null); }, 1000);
+    for (const engine of lanes) {
+      spendLane(engine, sys, msgs, tally)
+        .then((res) => {
+          if (!settled && res && res.text && !res.quota) finish({ text: res.text, engine });
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (!settled && --pending === 0) finish(null);
+        });
+    }
+  });
+}
+
 // what the user sees when the shared quota window is exhausted. The served
 // client is an obfuscated build whose failure branch always prints "server
 // unreachable — check your connection" for ok:false, which reads as a dead
@@ -1414,12 +1453,10 @@ export async function POST(req: Request) {
         if (retry.text) {
           return done({ ok: true, text: retry.text, engine: "xr-code", mode, vision: visionBlock || undefined });
         }
-        // quota storm — probe the other free lanes once each; first live one wins
-        for (const fm of [PL_FREE, ...FALLBACK_MODELS]) {
-          const fr = await spendLane(fm, sys, chatText, TALLY);
-          if (fr.text) {
-            return done({ ok: true, text: fr.text, engine: "xr-code", mode, vision: visionBlock || undefined });
-          }
+        // quota storm — race the other free lanes; first live one wins outright
+        const fr = await raceChain([PL_FREE, PRIME_FLASH, GLM_FIRST], sys, chatText, TALLY);
+        if (fr) {
+          return done({ ok: true, text: fr.text, engine: "xr-code", mode, vision: visionBlock || undefined });
         }
         return done({ ok: true, text: outageReply(mode), engine: "xr-code", mode, vision: visionBlock || undefined });
       }
@@ -1599,7 +1636,29 @@ export async function POST(req: Request) {
         return done({ ok: true, text: withSources(r, mode, lastSearch), engine: engineUsed, mode, vision: visionBlock || undefined });
     }
   }
-  for (const engine of act ? [] : chain) {
+  // ---- ARENA RACING — the image painter's algorithm, on the text walk ----
+  // one heat per DISTINCT transport/quota bucket races first: the Z.ai gateway
+  // brain (GLM), the keyless pollinations fleet, the owner's prime gateway,
+  // and the keyed OpenRouter rungs. Racing six same-gateway engines would 6×
+  // the shared free quota per message for zero latency win — same bucket,
+  // same fate — so the same-gateway fallbacks stay in the sequential net
+  // below and only run when the whole race comes back empty.
+  const raceSet = [...new Set([chosen, PL_FREE, PRIME_FLASH, ...OR_RUNGS])];
+  const rest = chain.filter(e => !raceSet.includes(e));
+  if (!act) {
+    const win = await raceChain(raceSet, sys, chatText, TALLY);
+    if (win) {
+      const a = parseAction(win.text);
+      if (a) {
+        actText = win.text;
+        engineUsed = win.engine;
+        act = a;
+      } else {
+        return done({ ok: true, text: withSources(win.text, mode, lastSearch), engine: "xr-code", mode, vision: visionBlock || undefined });
+      }
+    }
+  }
+  for (const engine of act ? [] : rest) {
     if (pastDeadline()) break; // window nearly gone — the outage bubble below answers honestly
     const r = await spendLane(engine, sys, chatText, TALLY);
     if (r.quota) {
