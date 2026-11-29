@@ -520,8 +520,9 @@ function googleVerbatim(q: string, items: SearchItem[]): { candidates: { answer:
 // VERBATIM — no model touches a character (user directive: "exactly copy
 // pasting google search answers"). null → Google is walled/down and the
 // plain ladder (tier 2) answers instead.
-async function qnaGooglePaste(q: string, req: Request, left: () => number): Promise<string | null> {
+async function qnaGooglePaste(q: string, req: Request, left: () => number): Promise<{ paste: string; fwdErr: string } | null> {
   let serp: SerpOut | null = null;
+  let fwdErr = "";
   try {
     serp = await runSerp(q);
   } catch {
@@ -536,22 +537,26 @@ async function qnaGooglePaste(q: string, req: Request, left: () => number): Prom
         },
         signal: AbortSignal.timeout(45_000),
       }).catch((e: unknown) => {
-        // visible in the runtime logs — a silent null hid WHY the mirror leg
-        // failed (DNS / connect wall / timeout) and tier 2 looked like a bug
-        console.error("[qna-serp] forward fetch failed:", String((e as Error)?.message || e).slice(0, 140));
+        // visible in the runtime logs AND in the reply's serpFwdErr — a silent
+        // null hid WHY the mirror leg failed (DNS / connect wall / timeout)
+        const msg = String((e as Error)?.message || e).slice(0, 140);
+        console.error("[qna-serp] forward fetch failed:", msg);
+        fwdErr = msg;
         return null;
       });
       const fj = fwd ? ((await fwd.json().catch(() => null)) as SerpOut | null) : null;
       if (fwd && !fj?.ok) {
-        console.error("[qna-serp] forward answered ok:", fj?.ok, "wall:", fj?.wall, "status:", fwd.status);
+        fwdErr = `status ${fwd.status} ok=${fj?.ok} wall=${fj?.wall}`;
+        console.error("[qna-serp] forward answered", fwdErr);
       }
       if (fj?.ok) serp = fj;
     } catch (e) {
-      console.error("[qna-serp] forward threw:", String((e as Error)?.message || e).slice(0, 140));
+      fwdErr = String((e as Error)?.message || e).slice(0, 140);
+      console.error("[qna-serp] forward threw:", fwdErr);
     }
   }
   if (serp?.ok && ((serp.aiov || "").trim() || (serp.featured || "").trim() || (serp.items?.length ?? 0) > 0)) {
-    return serpPaste(q, serp);
+    return { paste: serpPaste(q, serp), fwdErr };
   }
   return null;
 }
@@ -1432,6 +1437,7 @@ export async function POST(req: Request) {
   // results, replies end with a visible Sources list) and QnA (the
   // Google-powered answer engine — same grounding, search-first posture)
   let lastSearch: SearchItem[] = []; // canonical search items for the final Sources list
+  let qnaFwdErr = ""; // why tier 1 (exact google.com paste) missed — surfaced in the reply
   const modeRaw = typeof body?.mode === "string" ? body.mode.trim().toLowerCase() : "";
   const mode = modeRaw === "qna" || modeRaw === "sight" || modeRaw === "agent" ? modeRaw : "koder";
   let sys =
@@ -1466,10 +1472,11 @@ export async function POST(req: Request) {
       // directive: "exactly copy pasting google search answers"). Google
       // walled / chromium missing → Tier 2 below.
       if (mode === "qna") {
-        const pasted = await qnaGooglePaste(q2, req, leftMs);
-        if (pasted) {
-          return done({ ok: true, text: pasted, engine: "google-search", mode });
+        const hit = await qnaGooglePaste(q2, req, leftMs);
+        if (hit?.paste) {
+          return done({ ok: true, text: hit.paste, engine: "google-search", mode, serp: 1 });
         }
+        qnaFwdErr = hit?.fwdErr || "tier1 missed";
       }
       const grounded = await googleContext(q2);
       lastSearch = grounded.items;
@@ -1487,6 +1494,8 @@ export async function POST(req: Request) {
             text: sentenceCut(c0.answer) + tail,
             engine: "google-search",
             mode,
+            serp: 2,
+            serpFwdErr: qnaFwdErr,
           });
         }
       }
