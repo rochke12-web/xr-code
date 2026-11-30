@@ -1567,22 +1567,35 @@ export async function POST(req: Request) {
   // own full walk (grounding included) and ships the finished reply verbatim.
   // Any mirror failure falls through to the local walk below — never an error.
   if (ON_VERCEL) {
-    const fwd = await fetch(MIRROR_BASE + "/api/chat", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-xr-via": "mirror-forward",
-        cookie: req.headers.get("cookie") || "",
-        ...Object.fromEntries([...req.headers].filter(([k]) => k.startsWith("x-"))),
-      },
-      body: JSON.stringify(body ?? {}),
-      signal: AbortSignal.timeout(52000),
-    }).catch(() => null);
-    const mj = fwd ? (await fwd.json().catch(() => null)) as Record<string, unknown> | null : null;
+    // the relay MUST settle by ~52s or Vercel kills the function (504) —
+    // AbortSignal.timeout proved unreliable in the runtime (a settled mirror
+    // response still hung the function to the 60s kill), so a hard race timer
+    // bounds every phase and the failure detail rides in the reply
+    let relayErr = "";
+    const fwd = await Promise.race([
+      fetch(MIRROR_BASE + "/api/chat", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-xr-via": "mirror-forward",
+          cookie: req.headers.get("cookie") || "",
+          ...Object.fromEntries([...req.headers].filter(([k]) => k.startsWith("x-"))),
+        },
+        body: JSON.stringify(body ?? {}),
+      }).then(r => { relayErr = "status " + r.status; return r; }, e => { relayErr = "fetch " + String(e?.message || e).slice(0, 80); return null; }),
+      new Promise<null>(r => setTimeout(() => { relayErr = "relay timeout 52s"; r(null); }, 52000)),
+    ]).catch(e => { relayErr = "race " + String(e?.message || e).slice(0, 80); return null; });
+    const mj = fwd
+      ? await Promise.race([
+          fwd.json().then(j => { relayErr = "ok"; return j as Record<string, unknown> | null; }, e => { relayErr = "body " + String(e?.message || e).slice(0, 80); return null; }),
+          new Promise<null>(r => setTimeout(() => { relayErr = "body timeout 3s"; r(null); }, 3000)),
+        ]).catch(() => null)
+      : null;
     if (mj?.ok && typeof mj.text === "string" && mj.text.trim()) {
       return NextResponse.json({ ...mj, via: "mirror" });
     }
-    console.error("[chat] mirror lane failed:", fwd?.status, String(mj?.error || "").slice(0, 120), "— local walk continues");
+    console.error("[chat] mirror lane failed:", relayErr, "— local walk continues");
+    (body as { mirrorErr?: string } | null ?? {}).mirrorErr = relayErr;
   }
   // every successful exit goes through done() so the spent tokens land in the id's bucket
   const done = (o: Record<string, unknown>) => {
