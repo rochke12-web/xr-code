@@ -43,6 +43,11 @@ let REQ_END = 0;
 // the finish line, so koder file asks always fell through to the outage
 // bubble. Raised only for file-ask requests (see POST).
 let LONG_LANE_CAP = 25_000;
+// file-ask generations ride a tighter token ceiling: a compact page fits
+// complete in 4096 tokens, and the hard output bound makes the lane FINISH
+// (~30-40s) instead of dragging to the cap — the mirror's public proxy cuts
+// responses at ~51s, and a 200 that lands on that line is discarded (502)
+let FILE_MODE = false;
 const pastDeadline = () => REQ_END > 0 && Date.now() > REQ_END;
 const leftMs = () => Math.max(0, REQ_END - Date.now());
 // $0 brain lane — the 24/7 sandbox mirror reaches the z.ai gateway (GLM free),
@@ -1256,8 +1261,10 @@ async function glmChat(sys: string, msgs: { role: "user" | "assistant"; content:
           model,
           messages: [{ role: "system", content: sys }, ...msgs],
           ...(glmish ? { thinking: { type: "disabled" as const } } : {}),
-          // the ~4k default ceiling truncated file generations mid-JSON
-          max_tokens: 8192,
+          // the ~4k default ceiling truncated file generations mid-JSON;
+          // file asks use 4096 ON PURPOSE — compact files fit complete and
+          // the lane finishes fast (see FILE_MODE)
+          max_tokens: FILE_MODE ? 4096 : 8192,
         }),
         new Promise<null>(r => setTimeout(() => r(null), Math.min(LONG_LANE_CAP, Math.max(25_000, leftMs() - 3_000)))),
       ])) as { choices?: { message?: { content?: string } }[] } | null;
@@ -1647,11 +1654,13 @@ export async function POST(req: Request) {
   // file asks are LONG generations — give them a bigger window + lane cap,
   // still inside Vercel's 60s function kill (default stays 45s / 25s)
   if (mode === "koder" && fileAsk(lastUserText)) {
-    // prod relays brain calls through the mirror, so the mirror must FINISH
-    // (generation ~45s + asset upload) before the relay cap — 51s window,
-    // 48s lane cap, relay 52s: prod exits ≤ ~52s on every path, no 504
-    REQ_END = Date.now() + 51_000;
-    LONG_LANE_CAP = 48_000;
+    // prod relays brain calls through the mirror, whose public proxy discards
+    // responses that land at its ~51s line — so the mirror must FINISH by
+    // ~45s: 40s lane cap + 4096-token output bound finish the generation
+    // fast; 48s window covers the asset upload. Relay 52s, prod exits ≤ ~50s.
+    REQ_END = Date.now() + 48_000;
+    LONG_LANE_CAP = 44_000;
+    FILE_MODE = true;
   }
   let sys =
     (mode === "qna" ? SYSTEM_QNA : mode === "sight" ? SYSTEM_SIGHT : mode === "agent" ? SYSTEM_AGENT : SYSTEM_KODER) +
