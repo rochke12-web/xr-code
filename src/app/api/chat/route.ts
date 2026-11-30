@@ -1569,7 +1569,7 @@ export async function POST(req: Request) {
         ...Object.fromEntries([...req.headers].filter(([k]) => k.startsWith("x-"))),
       },
       body: JSON.stringify(body ?? {}),
-      signal: AbortSignal.timeout(50000),
+      signal: AbortSignal.timeout(52000),
     }).catch(() => null);
     const mj = fwd ? (await fwd.json().catch(() => null)) as Record<string, unknown> | null : null;
     if (mj?.ok && typeof mj.text === "string" && mj.text.trim()) {
@@ -1647,8 +1647,11 @@ export async function POST(req: Request) {
   // file asks are LONG generations — give them a bigger window + lane cap,
   // still inside Vercel's 60s function kill (default stays 45s / 25s)
   if (mode === "koder" && fileAsk(lastUserText)) {
-    REQ_END = Date.now() + 53_000;
-    LONG_LANE_CAP = 52_000;
+    // prod relays brain calls through the mirror, so the mirror must FINISH
+    // (generation ~45s + asset upload) before the relay cap — 51s window,
+    // 48s lane cap, relay 52s: prod exits ≤ ~52s on every path, no 504
+    REQ_END = Date.now() + 51_000;
+    LONG_LANE_CAP = 48_000;
   }
   let sys =
     (mode === "qna" ? SYSTEM_QNA : mode === "sight" ? SYSTEM_SIGHT : mode === "agent" ? SYSTEM_AGENT : SYSTEM_KODER) +
