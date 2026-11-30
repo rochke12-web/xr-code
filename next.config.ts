@@ -50,6 +50,9 @@ const nextConfig: NextConfig = {
     ],
   },
   /* config options here */
+  // exceljs / pptxgenjs ship heavy CJS with dynamic requires — run them as
+  // native requires instead of letting webpack tangle their internals
+  serverExternalPackages: ["exceljs", "pptxgenjs"],
   typescript: {
     ignoreBuildErrors: true,
   },

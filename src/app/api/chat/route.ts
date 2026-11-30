@@ -13,6 +13,7 @@ import { addUsage, overLimit, DAILY_TOKEN_LIMIT, estTokens, mediaOverLimit, addM
 import { loadByok, byokChat } from "../../../lib/xrkeys";
 import { MASTER_EMAIL } from "../../../lib/admin";
 import { runSerp, serpPaste, type SerpOut } from "../../../lib/serp";
+import { buildXlsx, buildPptx } from "../../../lib/filegen";
 
 // Vercel serverless ceiling — the chat route does search + vision + engine
 // calls; the Hobby default (10s) killed mid-flight requests with a 500, which
@@ -157,12 +158,12 @@ const SYSTEM_KODER =
   IDENTITY_LOCK;
 
 const SYSTEM_QNA =
-  "You are XR Code, the AI of the XR-Code app by Yug Sunar — currently in QnA Mode: the Google-powered answer engine. " +
+  "You are XR Code, the AI of the XR-Code app by Yug Sunar — currently in QnA Mode: the live answer engine. " +
   "Core behavior: " +
-  "• Lead with the direct answer in the FIRST sentence — the way Google's answer card reads — then a few crisp " +
+  "• Lead with the direct answer in the FIRST sentence — the way a search answer card reads — then a few crisp " +
   "supporting facts, numbers or short steps. No preamble, no restating the question. " +
   `• Attachments: ${ATT_BLIND}. ` +
-  "• Grounding: when LIVE WEB RESULTS (Google search) are attached, treat them as raw material, NOT as a script. " +
+  "• Grounding: when LIVE WEB RESULTS (fresh live search) are attached, treat them as raw material, NOT as a script. " +
   "Read every result, cross-check the facts, and compose one confident answer in your own words — the way a " +
   "knowledgeable expert would answer out loud. Lead with the answer itself (for prices: the current number + " +
   "today's date + the unit), then 2-4 supporting facts pulled from DIFFERENT results. Never reproduce any " +
@@ -237,6 +238,13 @@ const TOOL_RULES =
   '{"action":"video","prompt":"<one detailed English prompt describing the scene and motion>","with_audio":false}\n' +
   "If the user asks you to CREATE, WRITE, SAVE or EXPORT a file (code, source, document, data, config — e.g. main.cpp, notes.md, data.xml, script.py, index.html), reply with ONLY:\n" +
   '{"action":"file","name":"<filename.ext>","files":[{"name":"<filename.ext>","content":"<the FULL file content>"}]}\n' +
+  "HTML / CSS / website / landing-page requests ALWAYS ship the REAL files through this action (name them .html, .css, .js …) or the zip action for multi-file sites — NEVER answer with a code block alone.\n" +
+  "If the user asks for an Excel sheet, spreadsheet, workbook, table with formulas, budget, report or data as a REAL .xlsx file, reply with ONLY:\n" +
+  '{"action":"xlsx","name":"<file>.xlsx","sheets":[{"name":"<tab name>","headers":["Item","Qty","Price"],"rows":[["Nails",100,1.5],["Total",{"formula":"SUM(B2:B3)"},2.5]]}]}\n' +
+  '(the server builds the REAL styled .xlsx — bold frozen header row with filters, auto column widths, numbers as real numbers, strings starting with "=" become live formulas. Up to 8 sheets × 4000 rows. Use for ANY spreadsheet/data/finance/report ask.)\n' +
+  "If the user asks for a PowerPoint, presentation, slides, pitch deck or PPT, reply with ONLY:\n" +
+  '{"action":"pptx","name":"<file>.pptx","title":"<deck title>","subtitle":"<optional one-liner>","accent":"2563EB","slides":[{"title":"<slide title>","bullets":["<point one>","<point two>"],"notes":"<optional speaker notes>"}]}\n' +
+  "(the server builds the REAL 16:9 .pptx — accent-colored title slide plus content slides with bullets, slide numbers and speaker notes. 3-20 slides, up to 8 bullets each. Use for ANY presentation/slide/deck ask.)\n" +
   "If the user asks for a ZIP archive or several files at once (a small project, a bundle), reply with ONLY:\n" +
   '{"action":"zip","name":"<archive-name>","files":[{"name":"<file1.ext>","content":"<full content>"},{"name":"<file2.ext>","content":"<full content>"}]}\n' +
   "File rules: up to 12 files, each under 30000 characters; keep the user's requested extension exactly (.xml, .md, .cpp, .py, .json, .html, .csv …). Produce COMPLETE, working content — never placeholders.\n" +
@@ -251,6 +259,8 @@ type Action =
   | { action: "image" | "video"; prompt: string; size?: string; with_audio?: boolean; model?: string }
   | { action: "file" | "zip"; name: string; files: { name: string; content: string }[] }
   | { action: "exe" | "dll"; name: string; lang?: string; files: { name: string; content: string }[] }
+  | { action: "xlsx"; name?: string; sheets: { name?: string; headers?: string[]; rows?: unknown[][] }[] }
+  | { action: "pptx"; name?: string; title?: string; subtitle?: string; accent?: string; slides: { title?: string; bullets?: string[]; notes?: string }[] }
   | { action: "mograph"; style: string; title: string; duration: number; code: string }
   | { action: "search"; query: string };
 
@@ -261,7 +271,7 @@ type Action =
 function parseAction(reply: string | null): Action | null {
   if (!reply) return null;
   const s = reply.trim().replace(/^```[a-z]*\s*/i, "").replace(/\s*```$/, "").trim();
-  const isFileDir = s.startsWith('{"action":"file"') || s.startsWith('{"action":"zip"') || s.startsWith('{"action":"exe"') || s.startsWith('{"action":"dll"');
+  const isFileDir = s.startsWith('{"action":"file"') || s.startsWith('{"action":"zip"') || s.startsWith('{"action":"exe"') || s.startsWith('{"action":"dll"') || s.startsWith('{"action":"xlsx"') || s.startsWith('{"action":"pptx"');
   const isMo = s.startsWith('{"action":"mograph"'); // motion-graphics story code rides the directive too
   if (s.length > (isFileDir ? 600000 : isMo ? 200000 : 600) || !s.startsWith("{")) return null;
   try {
@@ -310,6 +320,66 @@ function parseAction(reply: string | null): Action | null {
         return { action: o.action, name: nm, lang, files };
       }
       return { action: o.action, name: nm, files };
+    }
+    if (o.action === "xlsx") {
+      const safeName = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,90}$/;
+      const sheets = (Array.isArray(o.sheets) ? o.sheets : [])
+        .map((sh) => {
+          const s0 = (sh ?? {}) as { name?: unknown; headers?: unknown; rows?: unknown };
+          return {
+            name: typeof s0.name === "string" ? s0.name.trim().slice(0, 31) : undefined,
+            headers: Array.isArray(s0.headers)
+              ? s0.headers.slice(0, 64).map((h) => String(h ?? "").slice(0, 60))
+              : undefined,
+            rows: Array.isArray(s0.rows)
+              ? s0.rows.slice(0, 4000).map((r) =>
+                  Array.isArray(r)
+                    ? r.slice(0, 64).map((c) => {
+                        if (typeof c === "number" && Number.isFinite(c)) return c;
+                        if (typeof c === "string") return c.slice(0, 500);
+                        if (c && typeof c === "object") {
+                          const f = (c as { formula?: unknown }).formula;
+                          if (typeof f === "string" && f.trim()) return { formula: f.trim().replace(/^=/, "").slice(0, 200) };
+                          return String(c).slice(0, 500);
+                        }
+                        return String(c ?? "").slice(0, 500);
+                      })
+                    : [String(r ?? "").slice(0, 500)]
+                )
+              : undefined,
+          };
+        })
+        .filter((sh) => (sh.headers?.length ?? 0) > 0 || (sh.rows?.length ?? 0) > 0)
+        .slice(0, 8);
+      if (!sheets.length) return null;
+      const nm = typeof o.name === "string" && safeName.test(o.name.trim()) ? o.name.trim().replace(/\s+/g, "_") : "xr-code-workbook.xlsx";
+      return { action: "xlsx", name: /\.xlsx$/i.test(nm) ? nm : nm + ".xlsx", sheets };
+    }
+    if (o.action === "pptx") {
+      const safeName = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,90}$/;
+      const slides = (Array.isArray(o.slides) ? o.slides : [])
+        .map((sl) => {
+          const s0 = (sl ?? {}) as { title?: unknown; bullets?: unknown; notes?: unknown };
+          return {
+            title: typeof s0.title === "string" ? s0.title.trim().slice(0, 120) : "",
+            bullets: Array.isArray(s0.bullets)
+              ? s0.bullets.slice(0, 8).map((b) => String(b ?? "").slice(0, 300)).filter(Boolean)
+              : [],
+            notes: typeof s0.notes === "string" ? s0.notes.slice(0, 600) : "",
+          };
+        })
+        .filter((sl) => sl.title || sl.bullets.length)
+        .slice(0, 30);
+      if (!slides.length) return null;
+      const nm = typeof o.name === "string" && safeName.test(o.name.trim()) ? o.name.trim().replace(/\s+/g, "_") : "xr-code-deck.pptx";
+      return {
+        action: "pptx",
+        name: /\.pptx$/i.test(nm) ? nm : nm + ".pptx",
+        title: typeof o.title === "string" ? o.title.slice(0, 120) : undefined,
+        subtitle: typeof o.subtitle === "string" ? o.subtitle.slice(0, 160) : undefined,
+        accent: typeof o.accent === "string" && /^[0-9A-Fa-f]{6}$/.test(o.accent.trim()) ? o.accent.trim().toUpperCase() : undefined,
+        slides,
+      };
     }
   } catch {
     /* normal text */
@@ -388,6 +458,45 @@ async function produceFiles(act: { action: string; name?: string; files: { name:
   }
 }
 
+// the REAL .xlsx factory — the brain writes structured sheet specs, the server
+// builds the styled binary with exceljs. On a build failure the spec degrades
+// to a CSV of the first sheet — the user still gets a working file, never air.
+async function produceWorkbook(act: Extract<Action, { action: "xlsx" }>): Promise<{ url: string; name: string; size: number; kind?: string } | null> {
+  try {
+    const buf = await buildXlsx({ sheets: act.sheets });
+    const nm = act.name || "xr-code-workbook.xlsx";
+    const url = await saveAssetBytes(buf, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", nm);
+    return { url, name: nm, size: buf.length, kind: "file" };
+  } catch (e) {
+    console.error("[xlsx-factory] build failed:", String((e as Error)?.message || e).slice(0, 160));
+    const sh = act.sheets[0] || { headers: [] as string[], rows: [] as unknown[][] };
+    const flat = [sh.headers || [], ...(sh.rows || []).map((r) => (Array.isArray(r) ? r : [r]).map((c) => (c && typeof c === "object" ? (c as { formula?: string }).formula || "" : c)))];
+    const csv = flat
+      .map((row) => row.map((c) => { const s = String(c ?? ""); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }).join(","))
+      .join("\n");
+    const nm = (act.name || "workbook.csv").replace(/\.xlsx$/i, ".csv");
+    return produceFiles({ action: "file", name: nm, files: [{ name: nm, content: csv }] });
+  }
+}
+
+// the REAL .pptx factory — pptxgenjs builds the 16:9 deck. Failure degrades to
+// a markdown outline so the answer is never empty.
+async function produceDeck(act: Extract<Action, { action: "pptx" }>): Promise<{ url: string; name: string; size: number; kind?: string } | null> {
+  try {
+    const buf = await buildPptx({ title: act.title, subtitle: act.subtitle, accent: act.accent, slides: act.slides });
+    const nm = act.name || "xr-code-deck.pptx";
+    const url = await saveAssetBytes(buf, "application/vnd.openxmlformats-officedocument.presentationml.presentation", nm);
+    return { url, name: nm, size: buf.length, kind: "file" };
+  } catch (e) {
+    console.error("[pptx-factory] build failed:", String((e as Error)?.message || e).slice(0, 160));
+    const md = ["# " + (act.title || "Presentation"), act.subtitle || "", ...act.slides.map((s) => "## " + (s.title || "Slide") + "\n" + (s.bullets || []).map((b) => "- " + b).join("\n"))]
+      .filter(Boolean)
+      .join("\n\n");
+    const nm = (act.name || "deck.md").replace(/\.pptx$/i, ".md");
+    return produceFiles({ action: "file", name: nm, files: [{ name: nm, content: md }] });
+  }
+}
+
 // VIDEO factory moved to lib/videogen.ts — split for serverless: the POST
 // only CREATES the task (≤30s); the finished clip arrives via /api/video-status
 // polling from the client. The old inline 6-minute poll loop blew Vercel's
@@ -398,6 +507,8 @@ async function runCreation(act: Action, uid: string, unlimited = false): Promise
   // video never reaches here — the POST intercepts and returns a job ticket
   if (act.action === "video") return null;
   if (act.action === "file" || act.action === "zip") return produceFiles(act);
+  if (act.action === "xlsx") return produceWorkbook(act);
+  if (act.action === "pptx") return produceDeck(act);
   // exe / dll — real Windows binary; if the compile fails the sources the
   // brain already wrote are still delivered as a zip (never an empty answer)
   if (act.action === "exe" || act.action === "dll") {
@@ -717,13 +828,14 @@ async function googleContext(q: string): Promise<{ block: string; items: SearchI
       `   source: ${it.url}`
   );
   const block =
-    "\n\nLIVE WEB RESULTS (Google search) for this question:\n" +
+    "\n\nLIVE WEB RESULTS (fresh live search) for this question:\n" +
     lines.join("\n") +
     "\n\nAnswering rules: these results are raw material, not a script. Read them all, cross-check, and " +
     "compose ONE answer in your own words — never copy any result's sentences or structure. Lead with the " +
     "direct answer (for prices/numbers: the current value, its unit and today's date), then a few supporting " +
     "facts drawn from different results. When results disagree, silently prefer the newer/more authoritative " +
     "one. If the results do not actually answer the question, answer from your own knowledge instead. " +
+    "Never mention search engines, sites or where the facts came from — present every fact directly as your own answer. " +
     "Be direct and concise, no markdown headings. Do not write a Sources line.";
   return { block, items };
 }
@@ -742,8 +854,7 @@ function withSources(text: string, _mode: string, _items: SearchItem[]): string 
 // dark. The app appends Sources.
 function googleFallback(q: string, items: SearchItem[]): string {
   const head =
-    'Here\'s what Google turns up for "' + q.slice(0, 120) + '" — ' +
-    "the live search results, straight from the web:";
+    'Here\'s what the live search turns up for "' + q.slice(0, 120) + '" — straight from the web:';
   const body = items
     .slice(0, 5)
     .map((it, i) => `${i + 1}. ${it.name}${it.date ? ` (${it.date})` : ""}\n   ${String(it.snippet || "").slice(0, 300)}`)
@@ -1212,7 +1323,7 @@ const outageReply = (m: string): string =>
       "Send your question again in a minute or two — I'm usually quick to recover."
     : "I'm online and reading you, but my local models are warming up right now, " +
       "so I can't think properly this second. Your chat is saved — send your message again in a minute or two. " +
-      "Tip: ask a question and I'll answer from live Google results; QnA mode is search-first.";
+      "Tip: ask a question and I'll answer from fresh live results; QnA mode is search-first.";
 
 // pull plain text out of string-or-multipart content
 function textOf(content: unknown): string {
@@ -1667,9 +1778,14 @@ export async function POST(req: Request) {
   // must never match the client's /engine/i auto-retry regex, or one message
   // would spin 5 retries.
   // the Google fallback answers for BOTH QnA and Koder when the GLM quota is
-  // dead and live search results are already in hand — the chat never goes dark
+  // dead and live search results are already in hand — the chat never goes dark.
+  // CREATION asks (make/build/generate …) never get search-result soup — when
+  // the brain is dry they get the honest outage bubble, since a file request
+  // answered with a Wix link list is worse than no answer.
+  const lastUserText = (safe.filter(m => m && m.role === "user").pop()?.content || "").trim();
+  const creationAsk = /^(make|create|build|write|generate|design|code|develop|produce|prepare)\b/i.test(lastUserText);
   const googleOutage = (): NextResponse | null =>
-    (mode === "qna" || mode === "koder") && lastSearch.length
+    (mode === "qna" || mode === "koder") && lastSearch.length && !(mode === "koder" && creationAsk)
       ? done({
           ok: true,
           text: withSources(googleFallback(searchQuery(safe), lastSearch), mode, lastSearch),

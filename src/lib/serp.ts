@@ -195,8 +195,8 @@ export function serpPaste(q: string, out: SerpOut): string {
   if (lead) parts.push(lead);
   const list = out.items.filter(it => it.name || it.snippet).slice(0, 3);
   if (list.length) {
-    if (lead) parts.push("More Google results for \"" + q.slice(0, 120) + "\":");
-    else parts.push("Google results for \"" + q.slice(0, 120) + "\":");
+    if (lead) parts.push("More results for \"" + q.slice(0, 120) + "\":");
+    else parts.push("Results for \"" + q.slice(0, 120) + "\":");
     list.forEach((it, i) => {
       let block = `${i + 1}. ${it.name || it.url}`;
       if (it.snippet && it.snippet !== it.name) block += `\n${it.snippet}`;
