@@ -697,33 +697,33 @@ html:not(.anim-off) .code-fold svg{transition:transform .3s var(--spring)}
   display:flex;align-items:center;gap:9px;font-weight:600;
 }
 .panel h3 .ic{color:var(--accent)}
-/* about view — XR-Desktop + XR-Code (Web): the two cards sit side by side on
-   wide screens; the points lay out as horizontal tiles with a simple tilt
-   hover — solid flat cards, no glass */
-#view-about .settings-wrap{flex-direction:row;align-items:stretch;gap:14px}
-#view-about .settings-col{flex:1 1 0;width:auto;min-width:0}
-@media (max-width:900px){
-  #view-about .settings-wrap{flex-direction:column;align-items:center}
-  #view-about .settings-col{width:min(640px,100%)}
-}
-.about-points{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
-.about-points .ap{
-  border:1px solid var(--line-soft);border-radius:14px;background:var(--panel-2);padding:14px;
+/* about view — reference-style project cards: eyebrow + status badge, big
+   title, flowing description, tag chips, divider footer. XR default fonts
+   only (--font-head titles); solid flat cards, subtle whole-card tilt on
+   hover — no glass. */
+#view-about .settings-wrap{display:block}
+.about-grid{width:min(1240px,100%);margin:0 auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(380px,100%),1fr));gap:16px}
+.xr-card{
+  border:1px solid var(--line-soft);border-radius:18px;background:var(--panel);
+  padding:20px 22px 16px;display:flex;flex-direction:column;gap:12px;min-width:0;
   transform-style:preserve-3d;will-change:transform;
-  transition:transform .18s ease-out,border-color .3s;
+  transition:transform .18s ease-out,border-color .3s,box-shadow .3s;
   animation:xr-rise .5s var(--ease) backwards;
 }
-.about-points .ap:nth-child(1){animation-delay:.05s}
-.about-points .ap:nth-child(2){animation-delay:.12s}
-.about-points .ap:nth-child(3){animation-delay:.19s}
-.about-points .ap:nth-child(4){animation-delay:.26s}
-.about-points .ap:nth-child(5){animation-delay:.33s}
-.about-points .ap:hover{border-color:var(--accent)}
-.about-points .ap b{display:block;font-size:13.5px;color:var(--text);letter-spacing:.02em}
-.about-points .ap small{display:block;margin-top:5px;color:var(--muted);font-size:12.5px;line-height:1.55}
-.about-dl{display:inline-flex;align-items:center;gap:9px;margin-top:2px;padding:10px 18px;border:1px solid var(--accent);border-radius:999px;color:var(--accent);font-weight:600;font-size:13px;text-decoration:none;transition:background .25s,color .25s,transform .25s}
-.about-dl:hover{background:var(--accent);color:#000;transform:translateY(-1px)}
-.about-dl .ic{width:15px;height:15px}
+.xr-card:nth-child(2){animation-delay:.08s}
+.xr-card:hover{border-color:var(--line)}
+.xr-card .xc-top{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.xr-card .xc-eyebrow{font-size:10.5px;font-weight:600;letter-spacing:.24em;text-transform:uppercase;color:var(--muted)}
+.xr-card .xc-badge{font-size:10.5px;font-weight:600;letter-spacing:.03em;padding:4px 12px;border-radius:999px;color:#4cd964;border:1px solid rgba(76,217,100,.4);background:rgba(76,217,100,.07)}
+.xr-card .xc-title{font-family:var(--font-head);font-size:clamp(22px,2.6vw,30px);font-weight:700;letter-spacing:.04em;color:var(--text);line-height:1.12;margin:2px 0 0}
+.xr-card .xc-body{font-size:13px;color:var(--muted);line-height:1.7;margin:0}
+.xr-card .xc-chips{display:flex;flex-wrap:wrap;gap:7px;margin-top:2px}
+.xr-card .xc-chip{font-size:11.5px;color:var(--muted);padding:5px 12px;border-radius:999px;border:1px solid var(--line)}
+.xr-card .xc-foot{margin-top:auto;padding-top:12px;border-top:1px solid var(--line-soft);display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12.5px;color:var(--muted)}
+.xr-card .xc-link{display:inline-flex;align-items:center;gap:6px;color:var(--text);font-weight:600;text-decoration:underline;text-underline-offset:3px;transition:color .2s}
+.xr-card .xc-link:hover{color:#4cd964}
+.xr-card .xc-link .ic{width:14px;height:14px}
+.xr-card .xc-status{color:var(--muted)}
 .panel p.hint{font-size:12px;color:var(--muted);line-height:1.6;margin-top:-6px}
 .switch-row{display:flex;align-items:center;gap:11px;font-size:13px;padding:4px 0}
 .switch-row .lbl{flex:1;line-height:1.4}
@@ -1333,27 +1333,21 @@ a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible{
     <!-- ===== ABOUT — XR-Desktop + XR-Code (Web) ===== -->
     <section id="view-about" class="view">
       <div class="settings-wrap">
-        <div class="settings-col">
-          <div class="panel">
-            <h3><i class="ic big" data-ic="i-cpu"></i> XR-Desktop</h3>
-            <p class="hint">XR for your own Windows machine — the full XR brain, running local.</p>
-            <div class="about-points">
-              <div class="ap"><b>1 · Zero-Stop Multi-Engine Failover (XR Auto Engine)</b><small>When one AI engine throttles or dies mid-reply, XR Auto Engine walks GLM → Kimi → DeepSeek → the whole fleet without dropping a character — the answer always finishes.</small></div>
-              <div class="ap"><b>2 · Direct Local PC Control &amp; Persistent Windows Shell</b><small>XR drives the real PC: opens apps, moves files, runs commands and keeps a persistent Windows PowerShell session — real machine work, not suggestions.</small></div>
-              <div class="ap"><b>3 · Real Binary Office &amp; Document Engine</b><small>Builds true .xlsx / .docx / .pptx / .pdf binaries on disk — open them straight in Office — instead of pasting text you have to format yourself.</small></div>
-            </div>
-            <a class="about-dl" href="https://xr-agent-api-taupe.vercel.app/updates/XR-Code-Setup-latest.exe" target="_blank" rel="noopener"><i class="ic" data-ic="i-down"></i> Download XR-Desktop for Windows (.exe)</a>
-          </div>
-          <div class="panel">
-            <h3><i class="ic big" data-ic="i-cloud"></i> XR-Code (Web)</h3>
-            <p class="hint">What the web build does that other AI chat apps simply can't:</p>
-            <div class="about-points">
-              <div class="ap"><b>Real files, not text dumps</b><small>True .xlsx, .docx, .pptx, .pdf and runnable .html built in a background job lane that outlives serverless timeouts — download and open, no copy-paste.</small></div>
-              <div class="ap"><b>Every reply grounded in live Google results</b><small>Today's prices, news, weather and scores ride into the answer — other AIs answer from stale training memory.</small></div>
-              <div class="ap"><b>Zero-stop multi-engine failover</b><small>The same XR Auto Engine lineage: a throttled brain never kills a reply mid-sentence.</small></div>
-              <div class="ap"><b>Sees photos &amp; videos</b><small>Attach images or clips — XR describes and reasons over them in the same chat.</small></div>
-            </div>
-          </div>
+        <div class="about-grid">
+          <article class="xr-card">
+            <div class="xc-top"><span class="xc-eyebrow">Windows · Desktop</span><span class="xc-badge">Available</span></div>
+            <h3 class="xc-title">XR-Desktop</h3>
+            <p class="xc-body">The full XR brain on your own Windows machine. Zero-stop multi-engine failover (XR Auto Engine), direct local PC control with a persistent Windows shell, and real binary office documents built on disk.</p>
+            <div class="xc-chips"><span class="xc-chip">windows</span><span class="xc-chip">xr auto engine</span><span class="xc-chip">pc control</span><span class="xc-chip">office engine</span></div>
+            <div class="xc-foot"><span class="xc-meta">v1.0 · 2026</span><a class="xc-link" href="https://xr-agent-api-taupe.vercel.app/updates/XR-Code-Setup-latest.exe" target="_blank" rel="noopener"><i class="ic" data-ic="i-down"></i> Download</a></div>
+          </article>
+          <article class="xr-card">
+            <div class="xc-top"><span class="xc-eyebrow">Web</span><span class="xc-badge">Available</span></div>
+            <h3 class="xc-title">XR-Code (Web)</h3>
+            <p class="xc-body">What other AI chat apps can't do: real .xlsx, .docx, .pptx and .pdf files built in-chat, every reply grounded in live Google results, zero-stop multi-engine failover, and photo &amp; video understanding — all in one chat.</p>
+            <div class="xc-chips"><span class="xc-chip">real files</span><span class="xc-chip">live grounding</span><span class="xc-chip">failover</span><span class="xc-chip">vision</span></div>
+            <div class="xc-foot"><span class="xc-meta">v1.0 · 2026</span><span class="xc-status">Live</span></div>
+          </article>
         </div>
       </div>
     </section>
@@ -3209,15 +3203,15 @@ $('#chatSearch').addEventListener('input', e => runSearch(e.target.value));
 })();
 $('#btnSettings').onclick = () => showView('settings');
 $('#btnAbout').onclick = () => showView('about');
-/* About tiles — simple 3D tilt on hover: the card leans toward the cursor,
+/* About cards — subtle whole-card 3D tilt on hover: leans toward the cursor,
    eases back flat on leave. No glass, no shine — just the tilt. */
 (function(){
-  $$('#view-about .about-points .ap').forEach(function(card){
+  $$('#view-about .xr-card').forEach(function(card){
     card.addEventListener('mousemove', function(e){
       var r = card.getBoundingClientRect();
       var x = (e.clientX - r.left) / r.width - .5;
       var y = (e.clientY - r.top) / r.height - .5;
-      card.style.transform = 'perspective(650px) rotateY(' + (x * 9).toFixed(2) + 'deg) rotateX(' + (-y * 9).toFixed(2) + 'deg)';
+      card.style.transform = 'perspective(900px) rotateY(' + (x * 5).toFixed(2) + 'deg) rotateX(' + (-y * 5).toFixed(2) + 'deg)';
     });
     card.addEventListener('mouseleave', function(){ card.style.transform = ''; });
   });
