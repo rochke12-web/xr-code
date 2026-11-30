@@ -387,6 +387,41 @@ function parseAction(reply: string | null): Action | null {
   return null;
 }
 
+// fenced-code capture — when the brain answers an html/css/website ask with a
+// code block instead of the file action, the server still ships the REAL file
+const FENCE_EXT: Record<string, string> = {
+  html: "html", css: "css", js: "js", javascript: "js", ts: "ts", typescript: "ts",
+  jsx: "jsx", tsx: "tsx", py: "py", python: "py", xml: "xml", json: "json",
+  md: "md", markdown: "md", txt: "txt", csv: "csv", svg: "svg",
+};
+function fenceExt(content: string, lang: string): string {
+  const mapped = FENCE_EXT[lang.toLowerCase()];
+  if (mapped) return mapped;
+  if (/<html[\s>]|<!doctype\s+html/i.test(content)) return "html";
+  if (/^[.#@a-z[][^{]*\{[^}]*:[^}]*\}/m.test(content)) return "css";
+  return "txt";
+}
+// only WEBSITE/file asks convert code fences — plain "write a js function"
+// asks keep their inline code visible (that is what the user wants to read)
+const FILE_ASK = /(\.html|\.css|\.svg|website|web\s?page|landing page|single file|as a file|html file|css file|html page|css page)/i;
+function fileAsk(q: string): boolean {
+  return /\b(make|create|build|write|generate|design|code|give|need|want)\b/i.test(q) && FILE_ASK.test(q);
+}
+function filesFromReply(text: string): { name: string; content: string }[] | null {
+  const fences = [...text.matchAll(/```([A-Za-z0-9]*)\r?\n([\s\S]*?)```/g)]
+    .map(m => ({ lang: m[1] || "", content: m[2] }))
+    .filter(f => f.content.trim().length >= 80);
+  if (!fences.length) return null;
+  return fences.slice(0, 12).map((f, i) => {
+    const ext = fenceExt(f.content, f.lang);
+    const base =
+      ext === "html" ? (fences.length > 1 ? `page-${i + 1}` : "xr-code-page")
+      : ext === "css" ? "style"
+      : `xr-code-file-${i + 1}`;
+    return { name: `${base}.${ext}`, content: f.content.trimEnd() };
+  });
+}
+
 const IMG_SIZES = new Set(["1024x1024", "768x1344", "864x1152", "1344x768", "1152x864", "1472x736", "736x1472"]);
 
 // Pollinations — zero-auth FLUX-class painter, measured 6.1s/1024px from this
@@ -1552,6 +1587,28 @@ export async function POST(req: Request) {
   if (!safe.length) {
     return NextResponse.json({ ok: false, error: "bad request" }, { status: 400 });
   }
+  const lastUserText = (safe.filter(m => m && m.role === "user").pop()?.content || "").trim();
+  const creationAsk = /^(make|create|build|write|generate|design|code|develop|produce|prepare)\b/i.test(lastUserText);
+  // fenced-code capture — when the brain answers an html/css/website ask with a
+  // code block instead of the file action, the server ships the REAL file anyway
+  const maybeFileAsset = async (o: Record<string, unknown>): Promise<Record<string, unknown>> => {
+    try {
+      if (mode !== "koder" || o.asset) return o;
+      const text = typeof o.text === "string" ? o.text : "";
+      if (!text.includes("```") || !fileAsk(lastUserText)) return o;
+      const files = filesFromReply(text);
+      if (!files?.length) return o;
+      const produced = await produceFiles({
+        action: files.length > 1 ? "zip" : "file",
+        name: files.length > 1 ? "xr-code-site" : files[0].name,
+        files,
+      });
+      if (!produced) return o;
+      return { ...o, asset: { type: produced.name.endsWith(".zip") ? "zip" : "file", ...produced, prompt: "" } };
+    } catch {
+      return o;
+    }
+  };
 
   // two user modes: Koder (developer brain — GLM grounded in live Google
   // results, replies end with a visible Sources list) and QnA (the
@@ -1679,7 +1736,7 @@ export async function POST(req: Request) {
       if (!a) {
         // final answer delivered
         const prefix = trace.length ? `Agent · ${trace.join(" → ")}\n\n` : "";
-        return done({ ok: true, text: prefix + r.text, engine: "xr-code", mode, trace, vision: visionBlock || undefined });
+        return done(await maybeFileAsset({ ok: true, text: prefix + r.text, engine: "xr-code", mode, trace, vision: visionBlock || undefined }));
       }
       if (a.action === "search") {
         trace.push(`search "${a.query}"`);
@@ -1760,7 +1817,7 @@ export async function POST(req: Request) {
     const last = await spendLane(agentModel, sys, chatText, TALLY);
     const prefix = trace.length ? `Agent · ${trace.join(" → ")}\n\n` : "";
     if (last.text) {
-      return done({ ok: true, text: prefix + last.text, engine: "xr-code", mode, trace, vision: visionBlock || undefined });
+      return done(await maybeFileAsset({ ok: true, text: prefix + last.text, engine: "xr-code", mode, trace, vision: visionBlock || undefined }));
     }
     return done({ ok: false, error: "agent ran out of steps — try again" });
   }
@@ -1782,8 +1839,6 @@ export async function POST(req: Request) {
   // CREATION asks (make/build/generate …) never get search-result soup — when
   // the brain is dry they get the honest outage bubble, since a file request
   // answered with a Wix link list is worse than no answer.
-  const lastUserText = (safe.filter(m => m && m.role === "user").pop()?.content || "").trim();
-  const creationAsk = /^(make|create|build|write|generate|design|code|develop|produce|prepare)\b/i.test(lastUserText);
   const googleOutage = (): NextResponse | null =>
     (mode === "qna" || mode === "koder") && lastSearch.length && !(mode === "koder" && creationAsk)
       ? done({
@@ -1845,7 +1900,7 @@ export async function POST(req: Request) {
       engineUsed = "byok-" + byok.provider;
       act = parseAction(r);
       if (!act)
-        return done({ ok: true, text: withSources(r, mode, lastSearch), engine: engineUsed, mode, vision: visionBlock || undefined });
+        return done(await maybeFileAsset({ ok: true, text: withSources(r, mode, lastSearch), engine: engineUsed, mode, vision: visionBlock || undefined }));
     }
   }
   // ---- ARENA RACING — the image painter's algorithm, on the text walk ----
@@ -1866,7 +1921,7 @@ export async function POST(req: Request) {
         engineUsed = win.engine;
         act = a;
       } else {
-        return done({ ok: true, text: withSources(win.text, mode, lastSearch), engine: "xr-code", mode, vision: visionBlock || undefined });
+        return done(await maybeFileAsset({ ok: true, text: withSources(win.text, mode, lastSearch), engine: "xr-code", mode, vision: visionBlock || undefined }));
       }
     }
   }
@@ -1881,7 +1936,7 @@ export async function POST(req: Request) {
       if (retry.text) {
         const a2 = parseAction(retry.text);
         if (a2) { actText = retry.text; engineUsed = chosen; act = a2; break; }
-        return done({ ok: true, text: withSources(retry.text, mode, lastSearch), engine: "xr-code", mode, vision: visionBlock || undefined });
+        return done(await maybeFileAsset({ ok: true, text: withSources(retry.text, mode, lastSearch), engine: "xr-code", mode, vision: visionBlock || undefined }));
       }
       continue;
     }
@@ -1894,7 +1949,7 @@ export async function POST(req: Request) {
       act = a;
       break;
     }
-    return done({ ok: true, text: withSources(t, mode, lastSearch), engine: "xr-code", mode, vision: visionBlock || undefined });
+    return done(await maybeFileAsset({ ok: true, text: withSources(t, mode, lastSearch), engine: "xr-code", mode, vision: visionBlock || undefined }));
   }
   if (!actText || !act) {
     const out = googleOutage();
