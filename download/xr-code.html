@@ -697,11 +697,30 @@ html:not(.anim-off) .code-fold svg{transition:transform .3s var(--spring)}
   display:flex;align-items:center;gap:9px;font-weight:600;
 }
 .panel h3 .ic{color:var(--accent)}
-/* about view — XR-Desktop + XR-Code (Web) cards */
-.about-points{display:flex;flex-direction:column;gap:10px}
-.about-points .ap{border:1px solid var(--line-soft);border-radius:12px;background:var(--panel-2);padding:12px 14px}
+/* about view — XR-Desktop + XR-Code (Web): the two cards sit side by side on
+   wide screens; the points lay out as horizontal tiles with a simple tilt
+   hover — solid flat cards, no glass */
+#view-about .settings-wrap{flex-direction:row;align-items:stretch;gap:14px}
+#view-about .settings-col{flex:1 1 0;width:auto;min-width:0}
+@media (max-width:900px){
+  #view-about .settings-wrap{flex-direction:column;align-items:center}
+  #view-about .settings-col{width:min(640px,100%)}
+}
+.about-points{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
+.about-points .ap{
+  border:1px solid var(--line-soft);border-radius:14px;background:var(--panel-2);padding:14px;
+  transform-style:preserve-3d;will-change:transform;
+  transition:transform .18s ease-out,border-color .3s;
+  animation:xr-rise .5s var(--ease) backwards;
+}
+.about-points .ap:nth-child(1){animation-delay:.05s}
+.about-points .ap:nth-child(2){animation-delay:.12s}
+.about-points .ap:nth-child(3){animation-delay:.19s}
+.about-points .ap:nth-child(4){animation-delay:.26s}
+.about-points .ap:nth-child(5){animation-delay:.33s}
+.about-points .ap:hover{border-color:var(--accent)}
 .about-points .ap b{display:block;font-size:13.5px;color:var(--text);letter-spacing:.02em}
-.about-points .ap small{display:block;margin-top:4px;color:var(--muted);font-size:12.5px;line-height:1.55}
+.about-points .ap small{display:block;margin-top:5px;color:var(--muted);font-size:12.5px;line-height:1.55}
 .about-dl{display:inline-flex;align-items:center;gap:9px;margin-top:2px;padding:10px 18px;border:1px solid var(--accent);border-radius:999px;color:var(--accent);font-weight:600;font-size:13px;text-decoration:none;transition:background .25s,color .25s,transform .25s}
 .about-dl:hover{background:var(--accent);color:#000;transform:translateY(-1px)}
 .about-dl .ic{width:15px;height:15px}
@@ -1329,7 +1348,6 @@ a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible{
             <h3><i class="ic big" data-ic="i-cloud"></i> XR-Code (Web)</h3>
             <p class="hint">What the web build does that other AI chat apps simply can't:</p>
             <div class="about-points">
-              <div class="ap"><b>Copies Google's answer word-for-word</b><small>QnA mode pastes Google's own AI Overview verbatim — zero paraphrasing, zero model rewrite, zero hallucination on facts of the moment.</small></div>
               <div class="ap"><b>Real files, not text dumps</b><small>True .xlsx, .docx, .pptx, .pdf and runnable .html built in a background job lane that outlives serverless timeouts — download and open, no copy-paste.</small></div>
               <div class="ap"><b>Every reply grounded in live Google results</b><small>Today's prices, news, weather and scores ride into the answer — other AIs answer from stale training memory.</small></div>
               <div class="ap"><b>Zero-stop multi-engine failover</b><small>The same XR Auto Engine lineage: a throttled brain never kills a reply mid-sentence.</small></div>
@@ -3191,6 +3209,19 @@ $('#chatSearch').addEventListener('input', e => runSearch(e.target.value));
 })();
 $('#btnSettings').onclick = () => showView('settings');
 $('#btnAbout').onclick = () => showView('about');
+/* About tiles — simple 3D tilt on hover: the card leans toward the cursor,
+   eases back flat on leave. No glass, no shine — just the tilt. */
+(function(){
+  $$('#view-about .about-points .ap').forEach(function(card){
+    card.addEventListener('mousemove', function(e){
+      var r = card.getBoundingClientRect();
+      var x = (e.clientX - r.left) / r.width - .5;
+      var y = (e.clientY - r.top) / r.height - .5;
+      card.style.transform = 'perspective(650px) rotateY(' + (x * 9).toFixed(2) + 'deg) rotateX(' + (-y * 9).toFixed(2) + 'deg)';
+    });
+    card.addEventListener('mouseleave', function(){ card.style.transform = ''; });
+  });
+})();
 $('#brandTitle').onclick = () => showView('home');
 $('#themeQuick').onclick = () => setTheme(S.theme === 'dark' ? 'light' : 'dark');
 
