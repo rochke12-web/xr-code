@@ -1,4 +1,7 @@
 import { NextResponse } from "next/server";
+import fs from "node:fs";
+import path from "node:path";
+import { createHash } from "node:crypto";
 import ZAI from "z-ai-web-dev-sdk";
 import { createZai } from "../../../lib/zai-config";
 import type { VisionMessage } from "z-ai-web-dev-sdk";
@@ -424,6 +427,13 @@ const FILE_ASK = /(\.html|\.css|\.svg|website|web\s?page|landing page|single fil
 function fileAsk(q: string): boolean {
   return /\b(make|create|build|write|generate|design|code|give|need|want)\b/i.test(q) && FILE_ASK.test(q);
 }
+// any ask whose reply is a REAL file — the job lane (async build + client
+// auto-retry polling) covers these, since full generations outrun every
+// proxy cap between prod and the mirror
+const NEEDS_JOB = /(\.(xlsx|pptx|docx|csv|html|css|js|ts|tsx|jsx|py|md|json|xml|svg|txt)\b|excel|spreadsheet|workbook|powerpoint|presentation|slides|deck|ppt\b|website|web\s?page|landing page|html|css)/i;
+function needsJob(q: string): boolean {
+  return /\b(make|create|build|write|generate|design|produce|prepare|give|need|want)\b/i.test(q) && NEEDS_JOB.test(q);
+}
 function filesFromReply(text: string): { name: string; content: string }[] | null {
   const fences = [...text.matchAll(/```([A-Za-z0-9]*)\r?\n([\s\S]*?)```/g)]
     .map(m => ({ lang: m[1] || "", content: m[2] }))
@@ -437,6 +447,19 @@ function filesFromReply(text: string): { name: string; content: string }[] | nul
       : `xr-code-file-${i + 1}`;
     return { name: `${base}.${ext}`, content: f.content.trimEnd() };
   });
+}
+
+// ---- koder file-job store ----
+// the mirror builds file asks in a BACKGROUND self-call and records the final
+// reply (with the asset) under db/koderjobs/<hash>.json; the foreground ask
+// answers HTTP 503 so the client's own auto-retry loop (5 silent retries over
+// ~47s, the same "busy · retrying…" UX as videos) fetches the finished file
+const JOB_DIR = path.join(process.cwd(), "db", "koderjobs");
+function jobFile(hash: string): string {
+  return path.join(JOB_DIR, hash.replace(/[^a-f0-9]/g, "").slice(0, 20) + ".json");
+}
+function jobRead(hash: string): Record<string, unknown> | null {
+  try { return JSON.parse(fs.readFileSync(jobFile(hash), "utf8")) as Record<string, unknown>; } catch { return null; }
 }
 
 const IMG_SIZES = new Set(["1024x1024", "768x1344", "864x1152", "1344x768", "1152x864", "1472x736", "736x1472"]);
@@ -1542,6 +1565,7 @@ export async function POST(req: Request) {
     }
   }
   const uid = guest ? guest.gid : (user?.uid || "");
+  const KJOB = req.headers.get("x-koder-job") || ""; // background file-build call — its final reply lands in the job store
   const TALLY = { n: 0 }; // tokens spent by this request → swept into the id's daily bucket on exit
   REQ_END = Date.now() + 45_000; // always exit inside Vercel's 60s window — never a 502 from slow lanes
   // ---- token-exhaustion algorithm — the soft landing, three stages ----
@@ -1594,11 +1618,22 @@ export async function POST(req: Request) {
     if (mj?.ok && typeof mj.text === "string" && mj.text.trim()) {
       return NextResponse.json({ ...mj, via: "mirror" });
     }
+    if (mj && mj.ok === false && (mj as { retry?: unknown }).retry) {
+      // the mirror's file-job gate: pass the 503 hook through UNCHANGED — the
+      // client's own auto-retry loop is the poller (same UX as video jobs)
+      return NextResponse.json(mj, { status: 503 });
+    }
     console.error("[chat] mirror lane failed:", relayErr, "— local walk continues");
     (body as { mirrorErr?: string } | null ?? {}).mirrorErr = relayErr;
   }
   // every successful exit goes through done() so the spent tokens land in the id's bucket
   const done = (o: Record<string, unknown>) => {
+    if (KJOB) {
+      try {
+        fs.mkdirSync(JOB_DIR, { recursive: true });
+        fs.writeFileSync(jobFile(KJOB), JSON.stringify(o));
+      } catch { /* job bookkeeping never breaks the reply */ }
+    }
     try {
       const u = addUsage(uid, TALLY.n);
       (o as { usage?: unknown }).usage = {
@@ -1639,7 +1674,7 @@ export async function POST(req: Request) {
             .replace(/\\n/g, "\n").replace(/\\r/g, "\r").replace(/\\t/g, "  ")
             .replace(/\\"/g, '"').replace(/\\\\/g, "\\");
           const produced = await produceFiles({ action: "file", name: m[1], files: [{ name: m[1], content: unesc }] });
-          if (produced) return { ...o, asset: { type: "file", ...produced, prompt: "" } };
+          if (produced) return { ...o, text: "Here it is — your file is ready to download.", asset: { type: "file", ...produced, prompt: "" } };
         }
         return o;
       }
@@ -1666,13 +1701,59 @@ export async function POST(req: Request) {
   const mode = modeRaw === "qna" || modeRaw === "sight" || modeRaw === "agent" ? modeRaw : "koder";
   // file asks are LONG generations — give them a bigger window + lane cap,
   // still inside Vercel's 60s function kill (default stays 45s / 25s)
-  if (mode === "koder" && fileAsk(lastUserText)) {
-    // prod relays brain calls through the mirror, whose public proxy discards
-    // responses that land at its ~51s line — so the mirror must FINISH by
-    // ~45s: 40s lane cap + 4096-token output bound finish the generation
-    // fast; 48s window covers the asset upload. Relay 52s, prod exits ≤ ~50s.
-    REQ_END = Date.now() + 48_000;
-    LONG_LANE_CAP = 44_000;
+  // ---- koder file-job gate (mirror side of the relay) ----
+  // runs BEFORE the window extension below: the gate exits in ~4ms, and its
+  // 503 must not stomp the RUNNING background build's deadline (REQ_END is
+  // shared module state — a retry here once stretched a build to 87s)
+  if (!ON_VERCEL && mode === "koder" && needsJob(lastUserText) && !KJOB) {
+    const hash = createHash("sha1").update(uid + "|" + lastUserText).digest("hex");
+    const jf = jobFile(hash);
+    const job = jobRead(hash);
+    // done() saves the FINAL REPLY itself (no status wrapper) — a record with
+    // an "ok" field IS the finished build; only the {status:"running"} seed
+    // marks a build in flight
+    const finished = job != null && "ok" in (job as Record<string, unknown>);
+    // freshness rides the FILE mtime — done() saves the bare reply (no ts)
+    let mtime = 0;
+    try { mtime = fs.statSync(jf).mtimeMs; } catch { /* no file yet */ }
+    const fresh = Date.now() - mtime < 600_000;
+    if (finished && fresh) {
+      try { fs.unlinkSync(jf); } catch { /* one-shot consume */ }
+      const saved = job as Record<string, unknown>;
+      return NextResponse.json(saved.ok ? { ...saved, via: "mirror" } : saved);
+    }
+    if (!finished || !fresh) {
+      // (re)start the background build — a plain self-call runs the normal
+      // walk and its done() lands the final reply in the job store
+      fs.mkdirSync(JOB_DIR, { recursive: true });
+      fs.writeFileSync(jf, JSON.stringify({ status: "running", ts: Date.now() }));
+      const selfBase = process.env.MIRROR_SELF || "http://localhost:3000";
+      fetch(selfBase + "/api/chat", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-koder-job": hash,
+          "x-xr-via": "koder-job", // the background build never double-counts quota
+          cookie: req.headers.get("cookie") || "",
+          ...Object.fromEntries([...req.headers].filter(([k]) => k.startsWith("x-") && k !== "x-xr-via")),
+        },
+        body: JSON.stringify(body ?? {}),
+      }).catch(() => {
+        try { fs.writeFileSync(jf, JSON.stringify({ status: "failed", ts: Date.now() })); } catch { /* best effort */ }
+      });
+    }
+    // HTTP 503 = the client's silent auto-retry hook ("busy · retrying…",
+    // 5 attempts over ~47s) — the finished file is waiting on the last one
+    return NextResponse.json(
+      { ok: false, retry: true, error: "file engine still rendering your file — auto-retrying", engine: "xr-code" },
+      { status: 503 }
+    );
+  }
+  if (mode === "koder" && needsJob(lastUserText)) {
+    // background builds run OFF the HTTP path — give them a long window so a
+    // second lane can still finish; foreground asks keep the short one
+    REQ_END = Date.now() + (KJOB ? 100_000 : 48_000);
+    LONG_LANE_CAP = KJOB ? 90_000 : 44_000;
     FILE_MODE = true;
   }
   let sys =

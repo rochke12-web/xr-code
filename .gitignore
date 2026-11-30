@@ -77,3 +77,4 @@ dev.log
 server.log
 db/serp-cache.json
 db/serp-state.json
+db/koderjobs/
