@@ -190,13 +190,15 @@ export async function runSerp(q: string): Promise<SerpOut> {
 // when Google produced one; otherwise the featured snippet, then the organic
 // results exactly as Google ranked them.
 export function serpPaste(q: string, out: SerpOut): string {
-  const parts: string[] = [];
+  // the AI Overview block IS the answer — ship it alone, verbatim, structured
+  // exactly like the user's example (lead line + labeled breakdown). The
+  // results list below only fills in when the engine produced no answer block.
   const lead = (out.aiov || "").trim() || (out.featured || "").trim();
-  if (lead) parts.push(lead);
+  if (lead) return lead;
+  const parts: string[] = [];
   const list = out.items.filter(it => it.name || it.snippet).slice(0, 3);
   if (list.length) {
-    if (lead) parts.push("More results for \"" + q.slice(0, 120) + "\":");
-    else parts.push("Results for \"" + q.slice(0, 120) + "\":");
+    parts.push("Results for \"" + q.slice(0, 120) + "\":");
     list.forEach((it, i) => {
       let block = `${i + 1}. ${it.name || it.url}`;
       if (it.snippet && it.snippet !== it.name) block += `\n${it.snippet}`;
