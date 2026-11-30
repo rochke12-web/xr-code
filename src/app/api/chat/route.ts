@@ -1779,7 +1779,11 @@ export async function POST(req: Request) {
     const q = lastUser.content.toLowerCase();
     const identityQ = /(who are you|what are you|your name|who made you|who created you|who built you|about yourself|who are u)/.test(q);
     const looksQuestion = q.length >= 4 && (/\?/.test(q) || /^(who|what|when|where|why|how|which|whose|is|are|was|were|do|does|did|can|could|should|define|explain|tell me)\b/.test(q) || q.length > 60);
-    const forceWeb = (mode === "qna" || mode === "koder") && !identityQ && looksQuestion;
+    // QnA is a Google paste — EVERY non-conversational input goes through the
+    // verbatim ladder: noun-phrase queries ("capital city of australia") have
+    // no "?" or question word and used to bypass it straight to the brain
+    const conversational = /\b(thanks|thank you|explain|elaborate|more about|continue|summarize|summarise|translate|pls|please|okay|ok|nice|cool|great|help me|write|make|create)\b/i.test(q);
+    const forceWeb = mode === "qna" ? !identityQ && !conversational : !identityQ && looksQuestion;
     if (forceWeb || wantsWeb(lastUser.content)) {
       const q2 = searchQuery(safe);
       // QnA IS the Google paste — Tier 1 is google.com ITSELF: headless
