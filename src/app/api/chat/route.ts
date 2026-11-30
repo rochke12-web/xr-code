@@ -38,6 +38,11 @@ const gatewaySick = () => Date.now() < GATEWAY_SICK_UNTIL;
 // (or the honest outage bubble) inside the window — a 502 never happens
 // from slow lanes again.
 let REQ_END = 0;
+// long-generation lane cap — file asks (a full page/sheet is 3-5k tokens)
+// need ~45s on the free models; the default 25s cap aborted EVERY lane at
+// the finish line, so koder file asks always fell through to the outage
+// bubble. Raised only for file-ask requests (see POST).
+let LONG_LANE_CAP = 25_000;
 const pastDeadline = () => REQ_END > 0 && Date.now() > REQ_END;
 const leftMs = () => Math.max(0, REQ_END - Date.now());
 // $0 brain lane — the 24/7 sandbox mirror reaches the z.ai gateway (GLM free),
@@ -306,7 +311,14 @@ function parseAction(reply: string | null): Action | null {
     }
     if (o.action === "file" || o.action === "zip" || o.action === "exe" || o.action === "dll") {
       const safeName = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,90}$/;
-      const files = (Array.isArray(o.files) ? o.files : [])
+      // some brains put the single file flat on the action object
+      // ({"action":"file","name":"x.html","content":"…"}) — normalize it
+      const rawFiles: unknown[] = Array.isArray(o.files)
+        ? o.files
+        : typeof (o as { content?: unknown }).content === "string" && ((o as { content: string }).content || "").trim()
+          ? [{ name: o.name, content: (o as { content: string }).content }]
+          : [];
+      const files = (rawFiles as { name?: unknown; content?: unknown }[])
         .map((f) => ({
           name: String((f as { name?: unknown })?.name || "").trim().replace(/\s+/g, "_"),
           content: String((f as { content?: unknown })?.content ?? ""),
@@ -1244,8 +1256,10 @@ async function glmChat(sys: string, msgs: { role: "user" | "assistant"; content:
           model,
           messages: [{ role: "system", content: sys }, ...msgs],
           ...(glmish ? { thinking: { type: "disabled" as const } } : {}),
+          // the ~4k default ceiling truncated file generations mid-JSON
+          max_tokens: 8192,
         }),
-        new Promise<null>(r => setTimeout(() => r(null), 25000)),
+        new Promise<null>(r => setTimeout(() => r(null), Math.min(LONG_LANE_CAP, Math.max(25_000, leftMs() - 3_000)))),
       ])) as { choices?: { message?: { content?: string } }[] } | null;
       const text = String(res?.choices?.[0]?.message?.content || "").trim();
       if (text) {
@@ -1595,7 +1609,20 @@ export async function POST(req: Request) {
     try {
       if (mode !== "koder" || o.asset) return o;
       const text = typeof o.text === "string" ? o.text : "";
-      if (!text.includes("```") || !fileAsk(lastUserText)) return o;
+      if (!fileAsk(lastUserText)) return o;
+      if (!text.includes("```")) {
+        // truncated flat file-action JSON (max_tokens cut mid-content) —
+        // salvage the partial real file instead of dumping raw JSON soup
+        const m = text.match(/^\s*\{"action":"file","name":"([^"]+)","content":"([\s\S]*)$/);
+        if (m && m[2].length > 200 && SAFE_STORE.test(m[1])) {
+          const unesc = m[2]
+            .replace(/\\n/g, "\n").replace(/\\r/g, "\r").replace(/\\t/g, "  ")
+            .replace(/\\"/g, '"').replace(/\\\\/g, "\\");
+          const produced = await produceFiles({ action: "file", name: m[1], files: [{ name: m[1], content: unesc }] });
+          if (produced) return { ...o, asset: { type: "file", ...produced, prompt: "" } };
+        }
+        return o;
+      }
       const files = filesFromReply(text);
       if (!files?.length) return o;
       const produced = await produceFiles({
@@ -1617,6 +1644,12 @@ export async function POST(req: Request) {
   let qnaFwdErr = ""; // why tier 1 (exact google.com paste) missed — surfaced in the reply
   const modeRaw = typeof body?.mode === "string" ? body.mode.trim().toLowerCase() : "";
   const mode = modeRaw === "qna" || modeRaw === "sight" || modeRaw === "agent" ? modeRaw : "koder";
+  // file asks are LONG generations — give them a bigger window + lane cap,
+  // still inside Vercel's 60s function kill (default stays 45s / 25s)
+  if (mode === "koder" && fileAsk(lastUserText)) {
+    REQ_END = Date.now() + 53_000;
+    LONG_LANE_CAP = 52_000;
+  }
   let sys =
     (mode === "qna" ? SYSTEM_QNA : mode === "sight" ? SYSTEM_SIGHT : mode === "agent" ? SYSTEM_AGENT : SYSTEM_KODER) +
     TOOL_RULES +
