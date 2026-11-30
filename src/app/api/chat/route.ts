@@ -1814,6 +1814,22 @@ export async function POST(req: Request) {
             serpFwdErr: qnaFwdErr,
           });
         }
+        // headlines-only pool — the ranked results themselves ARE Google's
+        // page: ship them VERBATIM. QnA is a Google paste; a model never
+        // composes its answer.
+        return done({
+          ok: true,
+          text: serpPaste(q2, { ok: true, aiov: "", featured: "", items: lastSearch } as SerpOut),
+          engine: "google-search",
+          mode,
+          serp: 2,
+          serpFwdErr: qnaFwdErr,
+        });
+      }
+      // Google gave NOTHING on either leg (walled / down) — QnA is a Google
+      // paste, so the honest outage answers. The brain never writes a qna reply.
+      if (mode === "qna") {
+        return done({ ok: true, text: outageReply(mode), engine: "xr-code", mode, serpFwdErr: qnaFwdErr });
       }
     }
   }
