@@ -17,13 +17,15 @@ export async function GET(req: Request) {
   }
 }
 
-// POST /api/admin/admins — grant or revoke admin. The master account is
-// immutable: it can never be removed (revoking yourself as a plain admin is
-// allowed, so an admin can hand their own access back).
+// POST /api/admin/admins — grant or revoke admin. MASTER-ONLY by directive:
+// rochke12@gmail.com holds every access to promote a member to admin or
+// demote an admin back to member — plain admins never touch the ladder. The
+// master account is immutable: it can never be removed.
 export async function POST(req: Request) {
   if (!originOk(req)) return NextResponse.json({ error: 'origin' }, { status: 403 });
   const a = await currentAdmin(req);
   if (!a) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+  if (a.role !== 'master') return NextResponse.json({ error: 'master_only' }, { status: 403 });
   try {
     const body = await req.json();
     const email = String(body?.email || '').trim().toLowerCase();

@@ -33,6 +33,7 @@ export async function verifiedGoogleSession(req: Request) {
     if (claims.firebase?.sign_in_provider !== 'google.com' || !claims.email_verified || !claims.email) return null;
     const policy = await firebaseDb().collection('xrEmailPolicies').doc(policyId(claims.email)).get();
     if (policy.exists && policy.data()?.disabled === true) return null;
-    return { uid: claims.uid, email: claims.email }; 
+    // name rides along for the top-bar status pill (display name from Google)
+    return { uid: claims.uid, email: claims.email, name: typeof claims.name === 'string' ? claims.name : null };
   } catch { return null; }
 }

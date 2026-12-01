@@ -1777,6 +1777,21 @@ export async function POST(req: Request) {
   // Agent mode skips auto-grounding: it searches itself, on demand, per step.
   if (mode !== "agent" && lastUser && !/\[attached (image|video|file|audio):/i.test(lastUser.content)) {
     const q = lastUser.content.toLowerCase();
+    // the maker's identity is a FACT of this app, not a web lookup — asked
+    // about YUG-SUNAR (or who built XR-Code), answer verbatim and never search
+    const makerQ =
+      /yug[\s_-]*sunar/i.test(lastUser.content) ||
+      /who\s+(made|created|built|developed|owns)\s+(this\s+app|xr[\s_-]*code)/i.test(q) ||
+      /(who\s+is|who's)\s+the\s+(dev|developer|creator|maker|owner)(\s+of\s+(xr[\s_-]*code|this\s+app))?/i.test(q);
+    if (makerQ) {
+      return done({
+        ok: true,
+        text:
+          "XR-Code is made by YUG-SUNAR — YUG-SUNAR is the developer and creator of XR-Code.",
+        engine: "xr-identity",
+        mode,
+      });
+    }
     const identityQ = /(who are you|what are you|your name|who made you|who created you|who built you|about yourself|who are u)/.test(q);
     const looksQuestion = q.length >= 4 && (/\?/.test(q) || /^(who|what|when|where|why|how|which|whose|is|are|was|were|do|does|did|can|could|should|define|explain|tell me)\b/.test(q) || q.length > 60);
     // QnA is a Google paste — EVERY non-conversational input goes through the
