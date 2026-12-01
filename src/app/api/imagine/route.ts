@@ -96,6 +96,26 @@ const PAINTERS: (string | undefined)[] = [
   undefined,                    // gateway default painter
 ];
 
+// PRO queue — signed-in Google accounts (the 10/day tier) paint with the BEST
+// verified models first: the heavy pro painters lead, the fast fleet is only
+// the late fallback. Guests (1/day) keep the fast-first queue above. Every id
+// here is from the same probe-verified pool, so the arena lane manager still
+// applies: cooling lanes drop to the back, and the worker's free-lane
+// fallback means a pro pick can never hard-fail — worst case it lands slower.
+const PRO_PAINTERS: (string | undefined)[] = [
+  "gemini-3-pro-image-preview", // nano banana pro — the best painter on the gateway
+  "seedream-5.0-pro",
+  "qwen-image-2.1-pro",
+  "ideogram-4.5",
+  "uni-1.1-max",
+  "krea-3-high",
+  "qwen-image-3",               // newest qwen painter — fast AND good
+  "glm-image",
+  "seedream-5.9-lite",
+  "wan-2.7-image",
+  undefined,                    // gateway default painter as final rung
+];
+
 function withJail(ms: number): Promise<null> {
   return new Promise(r => setTimeout(() => r(null), ms));
 }
@@ -360,7 +380,7 @@ async function paintZai(prompt: string, size: string, model?: string, budgetMs =
   }
 }
 
-async function paint(prompt: string, size: string, pick?: string): Promise<{ url: string; model: string } | null> {
+async function paint(prompt: string, size: string, pick?: string, pro = false): Promise<{ url: string; model: string } | null> {
   // Gateway reality (measured 2026-11-22): image paints SERIALIZE — extra
   // concurrent calls get instant 429s — and a 16:9 paint takes 30-44s. Vercel's
   // SHARED egress IP exhausts the gateway's rate window after ~2 heavy paints
@@ -372,7 +392,7 @@ async function paint(prompt: string, size: string, pick?: string): Promise<{ url
   const deadline = Date.now() + 50000;
   const queue = (): (string | undefined)[] =>
     pick && pick !== "auto" ? [pick, undefined] // explicit pick + gateway-default backup
-      : orderLanes(PAINTERS.filter((m): m is string => !!m)); // arena ordering: healthy + fast lanes first, cooling lanes last
+      : orderLanes((pro ? PRO_PAINTERS : PAINTERS).filter((m): m is string => !!m)); // signed-in → quality-first pro queue; guests → fast-first
   const worker = async (): Promise<{ url: string; model: string } | null> => {
     let models = queue();
     while (Date.now() < deadline) {
@@ -529,7 +549,7 @@ export async function POST(req: Request) {
       ? body.model
       : undefined;
 
-  console.log("[imagine] job:", JSON.stringify({ prompt: prompt.slice(0, 80), style, size, pick: pick || "auto", refine: !!base }));
+  console.log("[imagine] job:", JSON.stringify({ prompt: prompt.slice(0, 80), style, size, pick: pick || "auto", tier: anon ? "guest" : "pro", refine: !!base }));
   // intent brain: UI/logo requests get a DETERMINISTIC mockup prompt (subject
   // locked, mockup vocabulary); photo requests keep the LLM enhancer with a
   // clean-subject fallback so a raw imperative never reaches the painter
@@ -547,7 +567,7 @@ export async function POST(req: Request) {
     brain = enhanced ? `llm:${enhanced.model}` : "subject-fallback";
   }
   console.log("[imagine] brain:", brain, "→", paintPrompt.slice(0, 110));
-  const painted = await paint(paintPrompt, size, pick);
+  const painted = await paint(paintPrompt, size, pick, !anon);
 
   if (!painted) {
     console.error("[imagine] all painters failed after", Date.now() - t0, "ms");
@@ -568,6 +588,7 @@ export async function POST(req: Request) {
     brain,
     ms,
     engine: painted.model,
+    tier: anon ? "guest" : "pro", // signed-in Google accounts paint the pro queue
     usage: { used: usage.images, limit: q.limit, day: usage.day },
   });
 }

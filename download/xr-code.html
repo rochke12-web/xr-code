@@ -2112,6 +2112,38 @@ const PHOTO_MODELS = [
   ['glm-4.5-image', 'GLM 4.5 Image'],
   ['cogview-4', 'CogView-4'],
 ];
+/* painter name map — engine id → human label for the "painted by" caption.
+   Separate from PHOTO_MODELS (that list IS the chip row); this covers the
+   whole verified pool, pro queue included, so signed-in users see which
+   artist landed their picture. */
+const PAINTER_NAMES = {
+  'gemini-3-pro-image-preview': 'Nano Banana Pro',
+  'seedream-5.0-pro': 'Seedream 5 Pro',
+  'seedream-5.9-lite': 'Seedream 5.9 Lite',
+  'qwen-image-3': 'Qwen Image 3',
+  'qwen-image-2.1-pro': 'Qwen Image 2.1 Pro',
+  'qwen-image-2.1-turbo': 'Qwen Image 2.1 Turbo',
+  'qwen-image-2.0-pro': 'Qwen Image 2.0 Pro',
+  'qwen-image-2.0': 'Qwen Image 2.0',
+  'ideogram-4.5': 'Ideogram 4.5',
+  'uni-1.1-max': 'Uni 1.1 Max',
+  'uni-1.1': 'Uni 1.1',
+  'krea-3-high': 'Krea 3 High',
+  'krea-2-medium': 'Krea 2 Medium',
+  'wan-2.7-image': 'Wan 2.7 Image',
+  'grok-imagein-image': 'Grok Image-in',
+  'gemini-2.5-flash-image': 'Nano Banana Flash',
+  'flux-3-image-klein': 'FLUX 3 Klein',
+  'muse-image': 'Muse Image',
+  'mai-image-2.7': 'MAI Image 2.7',
+  'glm-image': 'GLM Image',
+  'glm-4.5-image': 'GLM 4.5 Image',
+  'hunyuan-image-3.0-instruct': 'Hunyuan Image 3',
+  'cogview-4': 'CogView-4',
+  'default-painter': 'XR Gateway',
+  'flux-painter': 'FLUX (free lane)',
+  'fast-painter': 'Fast lane',
+};
 /* ---------- Video mode: model chips (arena-style — pick the film engine) ---------- */
 const VIDEO_MODELS = [
   ['auto', 'Auto (Gemini Omni 1.2)'],
@@ -2620,8 +2652,8 @@ async function askBrain(c, text, atts){
     if(d){
       chip.textContent = 'Made by Yug Sunar';
       if(d.enhanced){ c.lastEnhanced = d.enhanced; save(); }   // remember for conversational refine ("make it night")
-      const eng = d.engine && /glm|gemini|seedream|qwen|muse|uni|grok|krea|wan|flux|hunyuan|ideogram|cogview|mai/i.test(d.engine) ? (PHOTO_MODELS.find(m => m[0] === d.engine) || [])[1] : '';
-      const cap = (d.enhanced ? '✦ ' + d.enhanced : '✦ Here it is.') + (eng ? ' — painted by ' + eng + '.' : '');
+      const eng = d.engine ? (PAINTER_NAMES[d.engine] || (PHOTO_MODELS.find(m => m[0] === d.engine) || [])[1] || '') : '';
+      const cap = (d.enhanced ? '✦ ' + d.enhanced : '✦ Here it is.') + (eng ? ' — painted by ' + eng + (d.tier === 'pro' ? ' · pro' : '') + '.' : '');
       typeReply(c, Object.assign(splitFence(cap), { asset: { type: 'image', url: d.url, prompt: text } }), pen);
     }else{
       chip.textContent = 'offline';
