@@ -7,6 +7,8 @@ import { createZai } from "../../../lib/zai-config";
 import type { VisionMessage } from "z-ai-web-dev-sdk";
 import { saveAsset, saveAssetBytes, makeZip, ON_VERCEL } from "../../../lib/asset-store";
 import { produceBinary } from "../../../lib/xrbuild";
+import { produceAndroid } from "../../../lib/xrandroid";
+import { producePWA } from "../../../lib/xrpwa";
 import { firebaseDb, verifiedGoogleSession, firebaseConfigured } from "../../../lib/firebase-server";
 import { reserveDailyMessage } from "../../../lib/daily-message-policy.mjs";
 import { guestIdentity, reserveGuestMessage } from "../../../lib/guest-mode";
@@ -265,6 +267,12 @@ const TOOL_RULES =
   '{"action":"exe","name":"<short-program-name>","lang":"c","files":[{"name":"main.c","content":"<complete compilable C source>"}]}\n' +
   '(use "lang":"cpp" and name the source main.cpp for C++; use "action":"dll" and mark exports with __declspec(dllexport) for a library). The server cross-compiles REAL Windows x64 binaries (zig cc). Write complete standard-library C/C++: a console main() that does exactly what the user asked, output via printf/cout, no external libraries, no OS-specific headers beyond windows.h basics. Up to 12 files (main source + headers).\n' +
   "For a compiled binary in any OTHER language (Python, C#, Go, Java, Rust …) native exe is not possible — use the zip directive with the full source, a build script and a README, and say plainly that it compiles locally.\n" +
+  "If the user asks for an ANDROID app, .apk, mobile app or phone app, reply with ONLY:\n" +
+  '{"action":"android","name":"<App Name>","files":[{"name":"MainActivity.kt","content":"<complete Kotlin source>"},{"name":"activity_main.xml","content":"<optional layout xml>"}]}\n' +
+  '(the server assembles a COMPLETE Android Studio project — gradle, manifest, icons and themes are added automatically; you write only the Kotlin/Java sources and layouts. Paths are allowed: "app/src/main/java/com/example/Something.kt", "res/layout/activity_main.xml". ALWAYS include a MainActivity.kt whose UI matches the request (a real working screen, not a stub). The user gets a zip that opens in Android Studio → Build APK — say that plainly in the follow-up.)\n' +
+  "If the user asks for a PWA, installable web app, app that installs to the phone home screen, or an app-like website they can put on their phone, reply with ONLY:\n" +
+  '{"action":"pwa","name":"<App Name>","theme":"0D0D0D","files":[{"name":"index.html","content":"<complete app UI — a full working single-page app>"}]}\n' +
+  '(the server wraps it into a real installable PWA: manifest, service worker with offline cache, 192/512 icons, deploy README. index.html must be the COMPLETE working app UI — self-contained CSS/JS, mobile-first, dark-friendly. Extra css/js files ride along and are referenced relatively. The user deploys the zip to a free host and installs it — say that in the follow-up.)\n' +
   "In all cases: no prose, no code fence, no markdown around it — ONLY the JSON object.\n" +
   "For every other request reply normally and never emit action JSON.";
 
@@ -272,6 +280,8 @@ type Action =
   | { action: "image" | "video"; prompt: string; size?: string; with_audio?: boolean; model?: string }
   | { action: "file" | "zip"; name: string; files: { name: string; content: string }[] }
   | { action: "exe" | "dll"; name: string; lang?: string; files: { name: string; content: string }[] }
+  | { action: "android"; name: string; files: { name: string; content: string }[] }
+  | { action: "pwa"; name: string; theme?: string; files: { name: string; content: string }[] }
   | { action: "xlsx"; name?: string; sheets: { name?: string; headers?: string[]; rows?: unknown[][] }[] }
   | { action: "pptx"; name?: string; title?: string; subtitle?: string; accent?: string; slides: { title?: string; bullets?: string[]; notes?: string }[] }
   | { action: "mograph"; style: string; title: string; duration: number; code: string }
@@ -284,7 +294,7 @@ type Action =
 function parseAction(reply: string | null): Action | null {
   if (!reply) return null;
   const s = reply.trim().replace(/^```[a-z]*\s*/i, "").replace(/\s*```$/, "").trim();
-  const isFileDir = s.startsWith('{"action":"file"') || s.startsWith('{"action":"zip"') || s.startsWith('{"action":"exe"') || s.startsWith('{"action":"dll"') || s.startsWith('{"action":"xlsx"') || s.startsWith('{"action":"pptx"');
+  const isFileDir = s.startsWith('{"action":"file"') || s.startsWith('{"action":"zip"') || s.startsWith('{"action":"exe"') || s.startsWith('{"action":"dll"') || s.startsWith('{"action":"xlsx"') || s.startsWith('{"action":"pptx"') || s.startsWith('{"action":"android"') || s.startsWith('{"action":"pwa"');
   const isMo = s.startsWith('{"action":"mograph"'); // motion-graphics story code rides the directive too
   if (s.length > (isFileDir ? 600000 : isMo ? 200000 : 600) || !s.startsWith("{")) return null;
   try {
@@ -340,6 +350,30 @@ function parseAction(reply: string | null): Action | null {
         return { action: o.action, name: nm, lang, files };
       }
       return { action: o.action, name: nm, files };
+    }
+    // android / pwa — like file/zip the files ARE the payload, but project
+    // paths are allowed ("app/src/main/java/com/x/My.kt", "res/layout/x.xml")
+    if (o.action === "android" || o.action === "pwa") {
+      const pathSafe = /^[A-Za-z0-9][A-Za-z0-9 ._/-]{0,110}$/;
+      const rawFiles: unknown[] = Array.isArray(o.files)
+        ? o.files
+        : typeof (o as { content?: unknown }).content === "string" && ((o as { content: string }).content || "").trim()
+          ? [{ name: o.name, content: (o as { content: string }).content }]
+          : [];
+      const files = (rawFiles as { name?: unknown; content?: unknown }[])
+        .map((f) => ({
+          name: String((f as { name?: unknown })?.name || "").trim().replace(/\\/g, "/").replace(/^\/+/, ""),
+          content: String((f as { content?: unknown })?.content ?? ""),
+        }))
+        .filter((f) => pathSafe.test(f.name) && !f.name.includes("..") && f.content.length > 0 && f.content.length <= 30000)
+        .slice(0, 20);
+      if (!files.length) return null;
+      const nm = String(o.name || "XR App").replace(/[\\/:*?"<>|]/g, "").trim().slice(0, 40) || files[0].name.replace(/\.[a-z]+$/i, "") || "XR App";
+      if (o.action === "pwa") {
+        const theme = typeof o.theme === "string" && /^[0-9A-Fa-f]{6}$/.test(o.theme) ? o.theme : undefined;
+        return { action: "pwa", name: nm, theme, files };
+      }
+      return { action: "android", name: nm, files };
     }
     if (o.action === "xlsx") {
       const safeName = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,90}$/;
@@ -572,6 +606,33 @@ async function produceDeck(act: Extract<Action, { action: "pptx" }>): Promise<{ 
   }
 }
 
+// the REAL Android project factory — the brain writes Kotlin sources, the
+// server assembles the complete buildable Android Studio project. Failure
+// degrades to a plain zip of the brain's sources — never an empty answer.
+async function produceAndroidProject(act: Extract<Action, { action: "android" }>): Promise<{ url: string; name: string; size: number; kind?: string } | null> {
+  try {
+    const { buf, zipName } = await produceAndroid({ name: act.name, files: act.files });
+    const url = await saveAssetBytes(buf, "application/zip", zipName);
+    return { url, name: zipName, size: buf.length, kind: "file" };
+  } catch (e) {
+    console.error("[android-factory] build failed:", String((e as Error)?.message || e).slice(0, 160));
+    return produceFiles({ action: "zip", name: (act.name || "xr-app") + "-android-source", files: act.files.map(f => ({ name: f.name, content: f.content })) });
+  }
+}
+
+// the REAL PWA factory — brain UI in, installable PWA zip out. Failure
+// degrades to a plain zip of the brain's files the same way.
+async function producePwaApp(act: Extract<Action, { action: "pwa" }>): Promise<{ url: string; name: string; size: number; kind?: string } | null> {
+  try {
+    const { buf, zipName } = await producePWA({ name: act.name, theme: act.theme, files: act.files });
+    const url = await saveAssetBytes(buf, "application/zip", zipName);
+    return { url, name: zipName, size: buf.length, kind: "file" };
+  } catch (e) {
+    console.error("[pwa-factory] build failed:", String((e as Error)?.message || e).slice(0, 160));
+    return produceFiles({ action: "zip", name: (act.name || "xr-app") + "-pwa-source", files: act.files.map(f => ({ name: f.name, content: f.content })) });
+  }
+}
+
 // VIDEO factory moved to lib/videogen.ts — split for serverless: the POST
 // only CREATES the task (≤30s); the finished clip arrives via /api/video-status
 // polling from the client. The old inline 6-minute poll loop blew Vercel's
@@ -584,6 +645,8 @@ async function runCreation(act: Action, uid: string, unlimited = false): Promise
   if (act.action === "file" || act.action === "zip") return produceFiles(act);
   if (act.action === "xlsx") return produceWorkbook(act);
   if (act.action === "pptx") return produceDeck(act);
+  if (act.action === "android") return produceAndroidProject(act);
+  if (act.action === "pwa") return producePwaApp(act);
   // exe / dll — real Windows binary; if the compile fails the sources the
   // brain already wrote are still delivered as a zip (never an empty answer)
   if (act.action === "exe" || act.action === "dll") {
