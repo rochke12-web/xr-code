@@ -1,0 +1,168 @@
+From 2722c0e3c42aa46d92c89634fc2cdb36cd7a5dad Mon Sep 17 00:00:00 2001
+From: Yug Sunar <rochke12@gmail.com>
+Date: Tue, 1 Dec 2026 03:16:59 +0000
+Subject: [PATCH] Add /updates/[file] and /download routes for XR-Code Desktop
+ updates on xr-code.vercel.app
+
+---
+ src/app/download/route.ts       | 23 ++++++++++
+ src/app/updates/[file]/route.ts | 75 +++++++++++++++++++++++++++++++++
+ src/lib/desktopRelease.ts       | 34 +++++++++++++++
+ 3 files changed, 132 insertions(+)
+ create mode 100644 src/app/download/route.ts
+ create mode 100644 src/app/updates/[file]/route.ts
+ create mode 100644 src/lib/desktopRelease.ts
+
+diff --git a/src/app/download/route.ts b/src/app/download/route.ts
+new file mode 100644
+index 0000000..c3b9a05
+--- /dev/null
++++ b/src/app/download/route.ts
+@@ -0,0 +1,23 @@
++import { NextResponse } from "next/server";
++import { getDesktopReleaseConfig } from "../../lib/desktopRelease";
++
++export const runtime = "nodejs";
++export const dynamic = "force-dynamic";
++
++export async function GET() {
++  const { driveUrl } = getDesktopReleaseConfig();
++  if (!driveUrl) {
++    return NextResponse.json(
++      { ok: false, error: "Desktop installer not configured yet" },
++      { status: 404 }
++    );
++  }
++  return NextResponse.redirect(driveUrl, {
++    status: 302,
++    headers: { "Cache-Control": "no-store" },
++  });
++}
++
++export async function HEAD() {
++  return GET();
++}
+diff --git a/src/app/updates/[file]/route.ts b/src/app/updates/[file]/route.ts
+new file mode 100644
+index 0000000..5ab5a8e
+--- /dev/null
++++ b/src/app/updates/[file]/route.ts
+@@ -0,0 +1,75 @@
++import { NextResponse } from "next/server";
++import { getDesktopReleaseConfig } from "../../../lib/desktopRelease";
++
++export const runtime = "nodejs";
++export const dynamic = "force-dynamic";
++
++export async function GET(
++  _req: Request,
++  { params }: { params: Promise<{ file: string }> }
++) {
++  const { file } = await params;
++  const fileParam = String(file || "").replace(/^\/+/, "");
++  const { version, sha512, size, notes, releaseDate, driveUrl, setupName } = getDesktopReleaseConfig();
++
++  if (fileParam === "info.json") {
++    return NextResponse.json(
++      {
++        ok: true,
++        latestVersion: version,
++        releaseNotes: notes,
++        releaseDate,
++        configured: Boolean(driveUrl),
++        downloadUrl: driveUrl ? `https://xr-code.vercel.app/updates/${setupName}` : "",
++      },
++      { headers: { "Cache-Control": "no-store" } }
++    );
++  }
++
++  if (fileParam === "latest.yml") {
++    if (!driveUrl || !sha512 || !size) {
++      return new NextResponse("No update manifest published yet.", { status: 404 });
++    }
++    const yaml = [
++      `version: ${version}`,
++      `files:`,
++      `  - url: ${setupName}`,
++      `    sha512: ${sha512}`,
++      `    size: ${size}`,
++      `path: ${setupName}`,
++      `sha512: ${sha512}`,
++      `releaseDate: '${releaseDate}'`,
++      notes ? `releaseNotes: ${JSON.stringify(notes)}` : null,
++      "",
++    ]
++      .filter((line) => line !== null)
++      .join("\n");
++
++    return new NextResponse(yaml, {
++      status: 200,
++      headers: {
++        "Content-Type": "text/yaml; charset=utf-8",
++        "Cache-Control": "no-store",
++      },
++    });
++  }
++
++  if (fileParam === "latest" || /^XR-Code-Setup-.*\.exe$/i.test(fileParam)) {
++    if (!driveUrl) {
++      return NextResponse.json({ ok: false, error: "No update binary configured yet" }, { status: 404 });
++    }
++    return NextResponse.redirect(driveUrl, {
++      status: 302,
++      headers: { "Cache-Control": "no-store" },
++    });
++  }
++
++  return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
++}
++
++export async function HEAD(
++  req: Request,
++  context: { params: Promise<{ file: string }> }
++) {
++  return GET(req, context);
++}
+diff --git a/src/lib/desktopRelease.ts b/src/lib/desktopRelease.ts
+new file mode 100644
+index 0000000..eba7d21
+--- /dev/null
++++ b/src/lib/desktopRelease.ts
+@@ -0,0 +1,34 @@
++export function extractDriveFileId(raw = "") {
++  const s = String(raw || "").trim();
++  if (!s) return "";
++  const m1 = s.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
++  if (m1) return m1[1];
++  const m2 = s.match(/[?&]id=([a-zA-Z0-9_-]+)/);
++  if (m2) return m2[1];
++  if (/^[a-zA-Z0-9_-]{15,}$/.test(s)) return s;
++  return "";
++}
++
++export function buildDriveDownloadUrl(raw = "") {
++  const s = String(raw || "").trim();
++  if (!s) return "";
++  const id = extractDriveFileId(s);
++  if (id) {
++    return `https://drive.usercontent.google.com/download?id=${encodeURIComponent(id)}&export=download&confirm=t`;
++  }
++  if (/^https:\/\//i.test(s)) return s;
++  return "";
++}
++
++export function getDesktopReleaseConfig() {
++  const version = String(process.env.UPDATE_VERSION || "1.0.15").trim();
++  const sha512 = String(process.env.UPDATE_SHA512 || "").trim();
++  const size = Number(process.env.UPDATE_SIZE || 0);
++  const notes = String(process.env.UPDATE_NOTES || "").trim();
++  const releaseDate = String(process.env.UPDATE_DATE || new Date().toISOString()).trim();
++  const driveUrl = buildDriveDownloadUrl(
++    process.env.UPDATE_DRIVE_ID || process.env.UPDATE_DOWNLOAD_URL || ""
++  );
++  const setupName = `XR-Code-Setup-${version}.exe`;
++  return { version, sha512, size, notes, releaseDate, driveUrl, setupName };
++}
+-- 
+2.47.3
+
