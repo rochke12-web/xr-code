@@ -241,6 +241,20 @@ export function hasLocalChats(uid: string): boolean {
   try { return fs.existsSync(p) && fs.statSync(p).size > 2; } catch { return false; }
 }
 
+// store metadata for the admin chat console — when the account last synced
+// its chats to this server and how big the store file is (read-only)
+export function chatsMeta(uid: string): { savedAt: number | null; bytes: number } {
+  const p = chatsPath(uid);
+  if (!p || !fs.existsSync(p)) return { savedAt: null, bytes: 0 };
+  try {
+    const st = fs.statSync(p);
+    const d = JSON.parse(fs.readFileSync(p, "utf8")) as { savedAt?: unknown };
+    return { savedAt: typeof d?.savedAt === "number" ? d.savedAt : null, bytes: st.size };
+  } catch {
+    return { savedAt: null, bytes: 0 };
+  }
+}
+
 export function writeChats(uid: string, chats: unknown): { ok: boolean; savedAt?: number; error?: string } {
   const p = chatsPath(uid);
   if (!p) return { ok: false, error: "bad uid" };

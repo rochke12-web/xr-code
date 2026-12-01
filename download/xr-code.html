@@ -1339,6 +1339,7 @@ a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible{
             <div class="adm-users" id="admUsers"><span class="au-tag">loading users…</span></div>
             <div class="data-row">
               <button class="mini-btn" id="admRefresh" type="button"><i class="ic small" data-ic="i-search"></i> Refresh users</button>
+              <button class="mini-btn" id="admConsole" type="button"><i class="ic small" data-ic="i-cloud"></i> Open chat console</button>
             </div>
             <div class="adm-chats" id="admChats" hidden></div>
             <div class="byok-row"><input id="admEmail" type="email" autocomplete="off" placeholder="account@gmail.com"></div>
@@ -3035,23 +3036,14 @@ if(chatTA){
     }catch(e){ msg.textContent = 'Could not reach the server.'; }
   }
 
-  async function viewChats(uid, mail){
-    chatsBox.hidden = false;
-    chatsBox.innerHTML = '<div class="adm-chat"><span class="ac-t">loading chats for ' + esc(mail) + '…</span></div>';
-    try{
-      const r = await fetch(API_BASE + '/api/admin/chats?uid=' + encodeURIComponent(uid), {cache:'no-store'});
-      const d = await r.json().catch(() => null);
-      if(!(d && d.ok)){ chatsBox.innerHTML = '<div class="adm-chat"><span class="ac-t">could not load chats</span></div>'; return; }
-      const list = Array.isArray(d.chats) ? d.chats : [];
-      if(!list.length){ chatsBox.innerHTML = '<div class="adm-chat"><span class="ac-t">no chats stored on this server yet for ' + esc(mail) + '</span></div>'; return; }
-      chatsBox.innerHTML = '<div class="adm-chat"><span class="ac-t">Chats of ' + esc(mail) + ' — ' + list.length + ' conversation(s) <button class="mini-btn" id="admChatsClose" type="button">Close</button></span></div>' +
-        list.map(c => `<div class="adm-chat"><span class="ac-t">${esc(c.title || 'New chat')}</span> <span class="au-tag">${(c.messages || []).length} msgs</span>` +
-          (c.messages || []).map(m => `<div class="ac-m"><span class="ac-who">${m.r === 'u' ? 'user' : 'XR Code'}</span> ${esc(String(m.t || '').slice(0, 1200))}</div>`).join('') +
-          `</div>`).join('');
-      const closeBtn = $('#admChatsClose'); if(closeBtn) closeBtn.onclick = () => { chatsBox.hidden = true; chatsBox.innerHTML = ''; };
-      toast('Read-only view of ' + mail + (list.length ? ' — ' + list.length + ' chat(s).' : ''));
-    }catch(e){ chatsBox.innerHTML = '<div class="adm-chat"><span class="ac-t">could not reach the server</span></div>'; }
+  // the chat console — every account (online or offline) and its WHOLE synced
+  // history, images included, in its own tab/window. Read-only, server-gated.
+  function openConsole(uid, mail){
+    const url = API_BASE + '/api/admin/console' + (uid ? '?uid=' + encodeURIComponent(uid) : '');
+    window.open(url, '_blank', 'noopener');
+    if(mail) toast('Chat console — ' + mail + ' (read-only)');
   }
+  $('#admConsole').onclick = () => openConsole('', '');
 
   async function manageAdmin(mail, action){
     msg.textContent = (action === 'add' ? 'Granting admin to ' : 'Revoking admin from ') + mail + '…';
@@ -3066,7 +3058,7 @@ if(chatTA){
 
   usersBox.addEventListener('click', e => {
     const b = e.target.closest('button'); if(!b) return;
-    if(b.dataset.chats) viewChats(b.dataset.chats, b.dataset.mail || '');
+    if(b.dataset.chats) openConsole(b.dataset.chats, b.dataset.mail || '');
     else if(b.dataset.block) toggleBlock(b.dataset.block, b.dataset.to);
   });
 
