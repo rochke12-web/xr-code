@@ -1,4 +1,4 @@
-import { readChats, chatsMeta } from "./xrstore";
+import { loadChats, storeMeta } from "./chat-store";
 
 // ---- Admin chat console ----
 // Two pieces the master panel needed: the FULL history of a user's synced
@@ -22,10 +22,12 @@ export type FullHistory = {
 };
 
 // every chat, every message — attachments kept as data:image previews while
-// they fit the budget, `send` blobs never leave the server
-export function fullHistory(uid: string): FullHistory {
-  const chats = readChats(uid) as Array<Record<string, unknown>>;
-  const meta = chatsMeta(uid);
+// they fit the budget, `send` blobs never leave the server. Reads through the
+// hybrid chat store: file-backed on writable hosts, Firestore on Vercel —
+// so offline users' synced history is served on BOTH.
+export async function fullHistory(uid: string): Promise<FullHistory> {
+  const chats = (await loadChats(uid)) as Array<Record<string, unknown>>;
+  const meta = await storeMeta(uid);
   let budget = TOTAL_CAP;
   let imagesDropped = false;
   let totalMessages = 0;

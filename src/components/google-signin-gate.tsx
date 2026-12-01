@@ -89,6 +89,29 @@ export default function GoogleSigninGate({ children }: { children: ReactNode }) 
     window.addEventListener('message', handleSignOut)
     return () => window.removeEventListener('message', handleSignOut)
   }, [busy])
+  // Google Drive bridge — the app asks (postMessage), the gate runs the scoped
+  // popup (drive.file: XR-Code can only ever touch files IT created), captures
+  // the access token and hands it back. Opt-in from Settings → Chat storage.
+  useEffect(() => {
+    function handleDrive(event: MessageEvent) {
+      if (event.origin !== window.location.origin || event.data?.type !== 'xr-drive-connect') return
+      const frame = document.querySelector<HTMLIFrameElement>('iframe[title="XR-Code"]')
+      async function connectDrive(): Promise<string | null> {
+        try {
+          const provider = new GoogleAuthProvider()
+          provider.addScope('https://www.googleapis.com/auth/drive.file')
+          provider.setCustomParameters({ prompt: 'consent' })
+          const cred = await signInWithPopup(authClient(), provider)
+          return GoogleAuthProvider.credentialFromResult(cred)?.accessToken || null
+        } catch { return null }
+      }
+      void connectDrive().then(token => {
+        frame?.contentWindow?.postMessage({ type: 'xr-drive-token', token }, window.location.origin)
+      })
+    }
+    window.addEventListener('message', handleDrive)
+    return () => window.removeEventListener('message', handleDrive)
+  }, [])
   if (status === 'ready') return <>{children}</>
   return <>
     <div aria-hidden="true" style={{pointerEvents:'none'}}>{children}</div>

@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { currentAdmin } from '@/lib/admin';
 import { firebaseAuth, firebaseDb } from '@/lib/firebase-server';
-import { getUsage, hasLocalChats } from '@/lib/xrstore';
+import { getUsage } from '@/lib/xrstore';
+import { hasChats } from '@/lib/chat-store';
 
 // GET /api/admin/users — every Google account that ever signed in, merged with
 // its access policy (block flag + daily message limit) and local token usage.
@@ -32,9 +33,10 @@ export async function GET(req: Request) {
         createdAt: u.metadata?.creationTime || null,
         tokensToday: usage.tokens,
         day: usage.day,
-        hasChats: hasLocalChats(u.uid),
+        hasChats: false, // filled below — the chat-store probe is async
       };
     });
+    await Promise.all(users.map(async (u, i) => { if (u.uid) users[i].hasChats = await hasChats(u.uid); }));
     // blocked accounts that never signed in locally still matter — append them
     for (const [email, p] of pol.entries()) {
       if (!users.some(u => u.email === email) && p.disabled) {

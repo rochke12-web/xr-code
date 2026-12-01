@@ -80,21 +80,30 @@ function extOf(mime: string): string {
 export async function saveAssetBytes(buf: Buffer, mime: string, name?: string): Promise<string> {
   if (ON_VERCEL) {
     try {
+      if (buf.length > 128 * 1024 * 1024) throw new Error("file too big (128MB cap)");
       const id = randomUUID().replace(/-/g, "").slice(0, 20);
       const b64 = buf.toString("base64");
       const base: Record<string, unknown> = { mime, name: name || null, size: buf.length, ts: Date.now() };
       if (b64.length <= 900_000) {
         await firebaseDb().collection("assets").doc(id).set({ ...base, data: b64 });
       } else {
+        // chunked store — one batch PER GROUP of chunks: Firestore batches cap
+        // at 10 MiB total payload, so committing 200 chunks (~137MB of b64) in a
+        // single batch always threw → the file silently fell back to ephemeral
+        // /tmp and every download later 404'd ("file not available"). 8 chunks
+        // ≈ 4.6MB of b64 per commit is safely under the cap.
         const CH = 512 * 1024; // source bytes per chunk
         const n = Math.ceil(buf.length / CH);
         const doc = firebaseDb().collection("assets").doc(id);
-        const batch = firebaseDb().batch();
-        batch.set(doc, { ...base, chunks: n });
-        for (let i = 0; i < n; i++) {
-          batch.set(doc.collection("c").doc(String(i)), { d: buf.subarray(i * CH, (i + 1) * CH).toString("base64") });
+        await doc.set({ ...base, chunks: n });
+        const GROUP = 8;
+        for (let g = 0; g < n; g += GROUP) {
+          const batch = firebaseDb().batch();
+          for (let i = g; i < Math.min(g + GROUP, n); i++) {
+            batch.set(doc.collection("c").doc(String(i)), { d: buf.subarray(i * CH, (i + 1) * CH).toString("base64") });
+          }
+          await batch.commit();
         }
-        await batch.commit();
       }
       return name ? `/api/asset/${id}__${name}` : `/api/asset/${id}`;
     } catch (e) {

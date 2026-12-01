@@ -1333,6 +1333,14 @@ a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible{
             <div class="data-row"><button class="mini-btn" id="byokManage" type="button"><i class="ic small" data-ic="i-key"></i> Manage keys</button></div>
             <p class="note">Bring your own key: it is encrypted on the XR-Code server, used only for your account, and never shown again. The key vault also opens from the key button beside Send.</p>
           </div>
+          <div class="panel" id="spacePanel">
+            <h3><i class="ic big" data-ic="i-cloud"></i> Chat storage</h3>
+            <p class="note" id="spaceNote">Every chat owns a 128 MB workspace. Files you attach and files XR Code makes stay in it and stay downloadable. Connect your Google Drive and chat files land there — one folder per chat, named after the chat.</p>
+            <div class="data-row">
+              <button class="mini-btn" id="spaceDriveBtn" type="button"><i class="ic small" data-ic="i-cloud"></i> Connect Google Drive</button>
+              <span class="au-tag" id="spaceTag"></span>
+            </div>
+          </div>
           <div class="panel" id="adminPanel" hidden>
             <h3><i class="ic big" data-ic="i-gear"></i> Admin — Master access</h3>
             <p class="note" id="admWho">Checking admin access…</p>
@@ -2384,9 +2392,14 @@ function msgEl(m, c){
   if(m.att && m.att.length){
     const line = document.createElement('div'); line.className = 'att-line';
     m.att.forEach(a => {
-      const chip = document.createElement('span'); chip.className = 'att-chip';
+      const chip = document.createElement(a.u ? 'a' : 'span'); chip.className = 'att-chip';
+      if(a.u){ chip.href = a.u; chip.target = '_blank'; chip.rel = 'noopener'; chip.title = 'Stored in this chat — click to download'; }
       if(a.d && (a.ty || '').indexOf('image/') === 0){
         const im = document.createElement('img'); im.src = a.d; im.alt = a.n; chip.append(im);
+      }else if((a.vid || a.au)){
+        const ic = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        ic.setAttribute('class', 'ic small'); ic.innerHTML = '<use href="#i-play"/>';
+        chip.append(ic);
       }else{
         const ic = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
         ic.setAttribute('class', 'ic small'); ic.innerHTML = '<use href="#i-file"/>';
@@ -2418,6 +2431,12 @@ function msgEl(m, c){
 }
 
 /* ---------- sending ---------- */
+function needsSpace(a){                            // which attachments must land in the chat space
+  if(!a.file || !a.file.size) return false;
+  if((a.ty || '').indexOf('image/') === 0 && a.d) return a.sz > 110000;  // preview saved — keep the ORIGINAL when it's bigger
+  if(a.txt && a.sz <= 24000) return false;         // the transcript IS the content, already saved
+  return true;                                     // videos, audio originals, big texts, zips, everything else
+}
 function sendMsg(text){
   text = (text || '').trim();
   const live = window.__takeAtts ? window.__takeAtts() : [];
@@ -2430,13 +2449,17 @@ function sendMsg(text){
     if(a.d && a.d.length < 110000) o.d = a.d;      // small image previews survive reload
     if(a.txt) o.txt = a.txt;                       // file contents + audio transcripts survive reload
     if(a.au) o.au = true;
+    if(a.vid) o.vid = true;
+    if(a.url) o.u = a.url;                         // the chat's 128MB space copy — always downloadable
     return o;
   });
   c.messages.push({ r: 'u', t: text, att: atts });
   c.ts = now();
   showView('chat');
   renderChat(); save();
-
+  live.forEach((a, i) => {                         // big files land in the chat's 128MB space
+    if(!a.url && needsSpace(a) && window.__xrSpaceSend) window.__xrSpaceSend(a, atts[i], c);
+  });
   askBrain(c, text, live);
 }
 function typeReply(c, reply, pen){
@@ -2608,6 +2631,14 @@ async function askBrain(c, text, atts){
     return;
   }
   let last = text;                               // feed file contents to the hosted brain
+  for(const a of (atts || [])){                  // rehydrate text files from the chat's space
+    if(!a.txt && a.u && /text\/|json|xml|\.(txt|md|csv|log|env|ya?ml|toml|ini|cfg)$/i.test((a.ty || '') + ' ' + (a.n || ''))){
+      try{
+        const r = await fetch(a.u.startsWith('http') ? a.u : API_BASE + a.u, { headers: window.xrDriveHeaders ? window.xrDriveHeaders() : {} });
+        if(r.ok){ const tx = await r.text(); if(tx && tx.length > 0) a.txt = tx.slice(0, 24000); }
+      }catch(e){ /* best effort — the note below still names the file */ }
+    }
+  }
   (atts || []).forEach(a => {
     if(a.au && a.txt) last += '\n\n[attached audio: ' + a.n + ' — transcribed]\n' + String(a.txt).slice(0, 6000);
     else if(a.txt) last += '\n\n[attached file: ' + a.n + ']\n' + String(a.txt).slice(0, 24000);
@@ -3088,14 +3119,14 @@ if(chatTA){
   $('#admAdd').onclick = () => { const v = $('#admNew').value.trim(); if(v) manageAdmin(v, 'add'); else msg.textContent = 'Type the email to grant.'; };
   $('#admDel').onclick = () => { const v = $('#admNew').value.trim(); if(v) manageAdmin(v, 'remove'); else msg.textContent = 'Type the email to revoke.'; };
 
-  // server decides who sees this panel — master or any added admin; the
-  // promote/demote ladder itself is master-only (rochke12@gmail.com)
+  // server decides who sees this panel — the MASTER only (rochke12@gmail.com).
+  // Added admins keep their server-side powers (chat console, blocks, limits)
+  // but this Settings panel stays hidden for everyone but the master.
   fetch(API_BASE + '/api/admin/me', { cache: 'no-store' }).then(r => r.json()).then(d => {
-    if(d && d.admin){
+    if(d && d.admin && d.role === 'master'){
       panel.hidden = false;
-      const master = d.role === 'master';
-      who.textContent = master ? 'Signed in as MASTER (' + d.email + ') — full control.' : 'Signed in as admin (' + d.email + ') — read chats, block accounts, set limits. Promotions are master-only.';
-      const grant = document.getElementById('admGrantRow'); if(grant) grant.hidden = !master;
+      who.textContent = 'Signed in as MASTER (' + d.email + ') — full control.';
+      const grant = document.getElementById('admGrantRow'); if(grant) grant.hidden = false;
       loadAdmins().then(loadUsers);
     }
   }).catch(() => {});
@@ -3189,7 +3220,7 @@ if(chatTA){
         const isImg = (f.type || '').indexOf('image/') === 0 || (!f.type && IMG_RE.test(f.name));  // phone cameras often send empty MIME
         const cap = isImg ? 25 * 1024 * 1024 : (isVid ? VID_BYTES : MAX_BYTES);   // images shrink before send — allow big camera photos
         if(f.size > cap){ toast(f.name + ' is too large (max ' + (isVid ? 16 : isImg ? 25 : 8) + ' MB)'); continue; }
-        const a = { n: f.name, sz: f.size, ty: f.type || (isImg ? 'image/jpeg' : '') };
+        const a = { n: f.name, sz: f.size, ty: f.type || (isImg ? 'image/jpeg' : ''), file: f };
         if(isImg){
           const im = await shrinkImage(f);                 // downscaled copy: chip preview + real vision
           a.d = im.d;
@@ -3240,6 +3271,29 @@ if(chatTA){
     });
   }
   window.__takeAtts = () => { const out = ATT.slice(); ATT = []; draw(); return out; };
+  // chat space — big files upload to the chat's 128MB workspace so they
+  // survive reloads and stay downloadable from the message chip
+  async function spaceSend(a, o, c){
+    try{
+      const durl = await readDataURL(a.file);
+      const res = await fetch(API_BASE + '/api/space', {
+        method: 'POST',
+        headers: Object.assign({ 'Content-Type': 'application/json' }, window.xrDriveHeaders ? window.xrDriveHeaders() : {}),
+        body: JSON.stringify({ op: 'put', chatId: c.id, title: c.title || 'Chat', name: a.n, data: durl })
+      });
+      const j = await res.json().catch(() => null);
+      if(j && j.ok){
+        a.url = j.url; a.spb = j.backend;
+        if(o){ o.u = j.url; o.spb = j.backend; }
+        save();
+        if(currentChat().id === c.id) renderChat();
+        toast('Saved to chat space — ' + a.n);
+      }else if(j && j.error){
+        toast('Chat space: ' + j.error);
+      }
+    }catch(e){ /* space unreachable — attachment stays metadata-only */ }
+  }
+  window.__xrSpaceSend = spaceSend;
   $('#fileBtn').onclick = () => pick.click();
   $('#homeFileBtn').onclick = () => pick.click();
   pick.onchange = () => { addFiles(pick.files); pick.value = ''; };
@@ -3268,6 +3322,42 @@ $('#btnSearch').onclick = () => {
   renderChatList();
 };
 $('#chatSearch').addEventListener('input', e => runSearch(e.target.value));
+
+/* ---------- chat storage panel + Google Drive connect ---------- */(function(){
+  const $ = s => document.querySelector(s);
+  function driveHeaders(){                       // pass the user's Drive token (if connected) on space uploads
+    try{ const t = sessionStorage.getItem('xr-drive-token'); return t ? { 'x-xr-drive-token': t } : {}; }
+    catch(e){ return {}; }
+  }
+  window.xrDriveHeaders = driveHeaders;
+  const btn = $('#spaceDriveBtn'), tag = $('#spaceTag');
+  if(!btn) return;
+  async function paint(){
+    try{
+      const r = await fetch(API_BASE + '/api/space?op=status', { cache: 'no-store' });
+      const d = await r.json();
+      if(d && d.ok) tag.textContent = (d.backend === 'sandbox' ? 'workspace: server sandbox' : 'workspace: cloud store') + ' · 128 MB per chat';
+    }catch(e){ tag.textContent = ''; }
+  }
+  paint();
+  btn.onclick = () => {
+    toast('Connecting Google Drive…');
+    let done = false;
+    const onTok = ev => {
+      if(ev.origin !== window.location.origin || !ev.data || ev.data.type !== 'xr-drive-token') return;
+      window.removeEventListener('message', onTok); done = true;
+      if(ev.data.token){
+        try{ sessionStorage.setItem('xr-drive-token', ev.data.token); }catch(e){ /* private mode */ }
+        tag.textContent = 'Google Drive connected — chat files land in your Drive, one folder per chat.';
+        toast('Google Drive connected');
+      }else toast('Drive connect was cancelled');
+    };
+    window.addEventListener('message', onTok);
+    setTimeout(() => { if(!done) window.removeEventListener('message', onTok); }, 180000);
+    if(window.parent && window.parent !== window) window.parent.postMessage({ type: 'xr-drive-connect' }, window.location.origin);
+    else toast('Open the app through its normal address to connect Drive.');
+  };
+})();
 
 /* ---------- sidebar resizer ---------- */
 (function(){

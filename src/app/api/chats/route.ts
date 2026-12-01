@@ -6,7 +6,8 @@
 // other's chats, and usage/quota rides the same id.
 import { NextResponse } from "next/server";
 import { verifyRequest } from "@/lib/request-auth";
-import { readChats, writeChats, getUsage, DAILY_TOKEN_LIMIT } from "@/lib/xrstore";
+import { getUsage, DAILY_TOKEN_LIMIT } from "@/lib/xrstore";
+import { loadChats, saveChats } from "@/lib/chat-store";
 
 export async function GET(req: Request) {
   const v = await verifyRequest(req);
@@ -15,7 +16,7 @@ export async function GET(req: Request) {
   const u = getUsage(v.uid);
   return NextResponse.json({
     ok: true,
-    chats: readChats(v.uid),
+    chats: await loadChats(v.uid),
     tokens: u.tokens,
     limit: DAILY_TOKEN_LIMIT,
     day: u.day,
@@ -32,7 +33,7 @@ export async function PUT(req: Request) {
   } catch {
     /* bad json — treated as empty */
   }
-  const r = writeChats(v.uid, body?.chats);
+  const r = await saveChats(v.uid, body?.chats);
   if (!r.ok)
     return NextResponse.json({ ok: false, error: r.error || "write" }, { status: 400 });
   return NextResponse.json({ ok: true, savedAt: r.savedAt });

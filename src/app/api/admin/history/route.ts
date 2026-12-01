@@ -14,7 +14,7 @@ export async function GET(req: Request) {
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(uid))
     return NextResponse.json({ error: 'bad uid' }, { status: 400 });
   try {
-    const h = fullHistory(uid);
+    const h = await fullHistory(uid);
     return NextResponse.json(h, { headers: { 'Cache-Control': 'no-store' } });
   } catch (e) {
     return NextResponse.json({ error: 'unavailable: ' + String(e).slice(0, 120) }, { status: 503 });

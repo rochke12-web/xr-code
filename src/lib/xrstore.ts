@@ -173,11 +173,13 @@ export async function mediaOverLimit(uid: string, kind: "video" | "image", limit
 
 const CHAT_CAPS = {
   chats: 200,        // chats per account
-  messages: 400,     // messages per chat (oldest trimmed)
+  messages: 800,     // messages per chat (oldest trimmed)
   parts: 16,         // attachment entries per message
   str: 20_000,       // any normal string field
-  preview: 130_000,  // 'd' — small attachment preview data URLs
-  bytes: 4_000_000,  // total file size
+  preview: 300_000,  // 'd' — attachment preview data URLs (client caps ~110KB,
+                     // 300KB just guarantees the bound without corrupting them)
+  bytes: 32_000_000, // total file size (was 4MB — real chats with several
+                     // image attachments blew past it and syncs 400'd 'too big')
 };
 
 // deep size cap for one stored message: strings trimmed, arrays trimmed, plain
@@ -195,7 +197,7 @@ function capValue(v: unknown, key: string): unknown {
   return v;
 }
 
-function sanitizeChats(input: unknown): unknown[] {
+export function sanitizeChats(input: unknown): unknown[] {
   const list = Array.isArray(input) ? input.slice(0, CHAT_CAPS.chats) : [];
   const out: unknown[] = [];
   for (const c of list) {
