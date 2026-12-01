@@ -109,6 +109,15 @@ main{overflow-y:auto;padding:14px 18px}
 #empty{color:#666;text-align:center;margin-top:15vh;font-size:15px}
 mark{background:#f59e0b;color:#000;border-radius:2px}
 .hint{color:#777;font-size:12px;margin:6px 0 14px}
+#uq{width:100%;box-sizing:border-box;background:#111;color:#eee;border:1px solid #333;border-radius:8px;padding:7px 10px;margin-bottom:4px;font-size:13px}
+#uq:focus{outline:none;border-color:#555}
+#uqc{color:#666;font-size:11px;margin-bottom:8px;display:block}
+.usr{position:relative}
+.ban{margin-top:6px;font-size:11px;padding:3px 10px;border-radius:7px;border:1px solid #533;background:#160d0d;color:#f87171;cursor:pointer}
+.ban:hover{border-color:#f87171;background:#241212}
+.allsec{border-top:2px solid #222;margin-top:18px;padding:14px 0 4px}
+.allsec h2{margin:0 0 10px;font-size:16px;color:#eee}
+#allprog{color:#888;font-style:italic}
 .backbtn{display:none}
 @media (max-width:760px){
   #wrap{grid-template-columns:1fr}
@@ -121,6 +130,7 @@ mark{background:#f59e0b;color:#000;border-radius:2px}
 <body>
 <header>
   <h1><span class="dot"></span> XR-Code · chat console <span style="color:#666;font-weight:400">(read-only)</span></h1>
+  <button id="allchats" style="font-size:12px">All chats</button>
   <input id="q" type="search" placeholder="Search messages…" style="width:min(220px,40vw)">
   <label style="font-size:12px;color:#999;display:flex;gap:5px;align-items:center"><input type="checkbox" id="live"> live ·10s</label>
   <button id="refresh">Refresh</button>
@@ -134,7 +144,7 @@ mark{background:#f59e0b;color:#000;border-radius:2px}
 (function(){
   var $ = function(s){ return document.querySelector(s); };
   var esc = function(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); };
-  var state = { users: [], sel: null, chats: [], selChat: null, timer: null, q: '', lastMeta: null, view: null };
+  var state = { users: [], sel: null, chats: [], selChat: null, timer: null, q: '', uq: '', lastMeta: null, view: null };
 
   function when(ts){ if(!ts) return ''; var d = new Date(ts); return isNaN(d) ? '' : d.toLocaleString(); }
   function ago(ts){ if(!ts) return 'never'; var m = Math.floor((Date.now() - ts) / 60000);
@@ -152,20 +162,51 @@ mark{background:#f59e0b;color:#000;border-radius:2px}
     }).catch(function(e){ if(String(e) !== 'Error: forbidden') $('#users').innerHTML = '<div class="hint">could not reach the server.</div>'; });
   }
   function paintUsers(){
-    var html = '<div class="hint">' + state.users.length + ' account(s) · click one to read its chats</div>';
+    var html = '<input id="uq" type="search" placeholder="search gmail — type to find + ban…" value="' + esc(state.uq || '') + '">';
+    html += '<span id="uqc"></span>';
+    html += '<div class="hint">' + state.users.length + ' account(s) · click one to read its chats · "All chats" in the header reads everyone</div>';
     html += state.users.map(function(u){
       var ls = u.lastSignIn ? Date.parse(u.lastSignIn) : 0;
       var fresh = ls && (Date.now() - ls) < 24 * 3600 * 1000;
       var tags = (u.blocked ? '<span class="tag blk">blocked</span>' : '') +
         (fresh ? '<span class="tag on">active · ' + esc(ago(ls)) + '</span>' : '<span class="tag off">offline' + (ls ? ' · ' + esc(ago(ls)) : '') + '</span>') +
         (u.hasChats ? '<span class="tag chats">chats synced</span>' : '');
-      return '<div class="usr' + (state.sel === u.uid ? ' sel' : '') + '" data-uid="' + esc(u.uid) + '">' +
-        '<div class="m">' + (esc(u.email) || esc(u.uid)) + '</div><div class="sub">' + tags + '</div></div>';
+      return '<div class="usr' + (state.sel === u.uid ? ' sel' : '') + '" data-uid="' + esc(u.uid) + '" data-email="' + esc(u.email) + '">' +
+        '<div class="m">' + (esc(u.email) || esc(u.uid)) + '</div><div class="sub">' + tags + '</div>' +
+        '<button class="ban" data-email="' + esc(u.email) + '" data-blocked="' + (u.blocked ? '1' : '') + '" title="' + (u.blocked ? 'Unban this account' : 'Block this account') + '">' + (u.blocked ? 'Unban' : 'Ban') + '</button></div>';
     }).join('');
     $('#users').innerHTML = html;
     Array.prototype.forEach.call(document.querySelectorAll('.usr'), function(el){
       el.onclick = function(){ selectUser(el.dataset.uid); };
     });
+    Array.prototype.forEach.call(document.querySelectorAll('#users .ban'), function(b){
+      b.onclick = function(ev){ ev.stopPropagation(); banUser(b.dataset.email, b.dataset.blocked !== '1', b); };
+    });
+    $('#uq').addEventListener('input', applyUq);
+    applyUq();
+  }
+  // gmail search — filters the account list as you type, no re-render (keeps focus)
+  function applyUq(){
+    var inp = $('#uq'); if(!inp) return;
+    var v = (inp.value || '').trim().toLowerCase(); state.uq = v;
+    var n = 0;
+    Array.prototype.forEach.call(document.querySelectorAll('#users .usr'), function(el){
+      var hit = !v || String(el.dataset.email || '').toLowerCase().indexOf(v) > -1 || String(el.dataset.uid || '').toLowerCase().indexOf(v) > -1;
+      el.style.display = hit ? '' : 'none'; if(hit) n++;
+    });
+    var c = $('#uqc'); if(c) c.textContent = v ? n + ' of ' + state.users.length + ' shown' : '';
+  }
+  function banUser(email, disable, btn){
+    var u = null;
+    for(var i = 0; i < state.users.length; i++){ if(state.users[i].email === email){ u = state.users[i]; break; } }
+    btn.textContent = '…';
+    fetch('/api/admin/policy', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: email, dailyLimit: (u && u.dailyLimit != null ? u.dailyLimit : 100), disabled: !!disable }) })
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      if(d && d.error){ btn.textContent = 'error'; return; }
+      loadUsers(); // repaint with the fresh block state
+    }).catch(function(){ btn.textContent = 'error'; });
   }
   function selectUser(uid){
     state.sel = uid; state.selChat = null; paintUsers();
@@ -235,8 +276,52 @@ mark{background:#f59e0b;color:#000;border-radius:2px}
     state.view = { chat: c0.id, count: n0 };
   }
 
+  // ---------- all-chats master view ----------
+  // every account that synced chats, one feed — sections load as they arrive
+  // so a big account list reads progressively instead of blocking on one fetch
+  function allChats(){
+    state.sel = null; state.selChat = null; state.view = null; paintUsers();
+    location.hash = '';
+    var withChats = state.users.filter(function(u){ return u.hasChats; });
+    if(!withChats.length){ $('#reader').innerHTML = '<div id="empty">No account has synced chats yet.</div>'; return; }
+    $('#reader').innerHTML = '<div id="allprog">loading 0 / ' + withChats.length + ' account(s)…</div>';
+    var done = 0;
+    withChats.forEach(function(u){
+      fetch('/api/admin/history?uid=' + encodeURIComponent(u.uid), { cache: 'no-store' })
+      .then(function(r){ return r.json(); })
+      .then(function(d){
+        done++;
+        var prog = $('#allprog');
+        if(prog) prog.textContent = 'loading ' + done + ' / ' + withChats.length + ' account(s)…';
+        if(!(d && d.ok)) return;
+        var h = '<div class="allsec"><h2>' + (esc(u.email) || esc(u.uid)) +
+          (u.blocked ? ' <span class="tag blk">blocked</span>' : '') +
+          (d.savedAt ? ' <span style="color:#666;font-weight:400;font-size:12px">synced ' + esc(ago(d.savedAt)) + '</span>' : '') + '</h2>';
+        var chats = d.chats || [];
+        if(!chats.length) h += '<div class="hint">no chats synced.</div>';
+        chats.forEach(function(c){
+          var msgs = c.messages || [];
+          h += '<div class="chead"><b>' + esc(String(c.title || 'New chat')) + '</b><span>' + msgs.length + ' message(s) · ' + esc(when(c.ts)) + '</span></div>';
+          msgs.forEach(function(m){
+            var who = m.r === 'u' ? 'user' : 'XR Code';
+            var inner = '<div class="who">' + who + (m.ts ? ' · ' + esc(when(m.ts)) : '') + '</div>' + esc(String(m.t || ''));
+            if(m.d && typeof m.d === 'string' && m.d.slice(0, 11) === 'data:image/') inner += '<img alt="attachment" src="' + esc(m.d) + '">';
+            else if(m.d && m.d.dropped) inner += '<div class="drop">[image attachment — too big for the console]</div>';
+            h += '<div class="msg ' + (m.r === 'u' ? 'u' : 'a') + '">' + inner + '</div>';
+          });
+        });
+        h += '</div>';
+        var sec = document.createElement('div');
+        sec.innerHTML = h;
+        $('#reader').appendChild(sec);
+        if(done === withChats.length){ var p = $('#allprog'); if(p) p.remove(); }
+      }).catch(function(){ done++; });
+    });
+  }
+
   // ---------- wiring ----------
   $('#refresh').onclick = function(){ state.sel ? selectUser(state.sel) : loadUsers(); };
+  $('#allchats').onclick = allChats;
   $('#back').onclick = function(){ state.sel = null; location.hash = ''; $('#reader').innerHTML = '<div id="empty">Pick a user above.</div>'; paintUsers(); };
   $('#q').oninput = function(){ state.q = $('#q').value.trim(); if(state.sel) paintReader(state.lastMeta); };
   $('#live').onchange = function(){

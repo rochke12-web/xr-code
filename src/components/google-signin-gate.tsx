@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from 'react'
 import { getApps, initializeApp } from 'firebase/app'
-import { GoogleAuthProvider, getAuth, signInWithPopup, signOut } from 'firebase/auth'
+import { GoogleAuthProvider, getAuth, getRedirectResult, signInWithPopup, signInWithRedirect, signOut } from 'firebase/auth'
 
 // Firebase web configuration identifies a public browser app, not an Admin key.
 const config = {
@@ -92,25 +92,60 @@ export default function GoogleSigninGate({ children }: { children: ReactNode }) 
   // Google Drive bridge — the app asks (postMessage), the gate runs the scoped
   // popup (drive.file: XR-Code can only ever touch files IT created), captures
   // the access token and hands it back. Opt-in from Settings → Chat storage.
+  // NOTE: 'prompt' is a RESERVED custom parameter for GoogleAuthProvider —
+  // setting it made signInWithPopup throw auth/invalid-argument on EVERY call
+  // (the original "connect not working" bug). Requesting the scope alone is
+  // enough; Google returns a fresh access token on every popup run.
+  function sendDriveToken(token: string | null, error?: string) {
+    const frame = document.querySelector<HTMLIFrameElement>('iframe[title="XR-Code"]')
+    frame?.contentWindow?.postMessage({ type: 'xr-drive-token', token, error: error || null }, window.location.origin)
+  }
+  async function connectDrive() {
+    const provider = new GoogleAuthProvider()
+    provider.addScope('https://www.googleapis.com/auth/drive.file')
+    try {
+      const cred = await signInWithPopup(authClient(), provider)
+      sendDriveToken(GoogleAuthProvider.credentialFromResult(cred)?.accessToken || null)
+    } catch (e) {
+      const code = (e as { code?: string })?.code || ''
+      if (code === 'auth/popup-blocked' || code === 'auth/popup-redirect-required' || code === 'auth/operation-not-supported-in-this-environment') {
+        // browser ate the popup — finish with a full-page redirect instead;
+        // getRedirectResult() below completes the flow when Google bounces back
+        try {
+          sessionStorage.setItem('xr-drive-pending', '1')
+          await signInWithRedirect(authClient(), provider)
+          return // page navigates away
+        } catch (e2) {
+          sendDriveToken(null, (e2 as Error)?.message || 'redirect failed')
+          return
+        }
+      }
+      sendDriveToken(null, code || (e as Error)?.message || 'popup failed')
+    }
+  }
   useEffect(() => {
     function handleDrive(event: MessageEvent) {
       if (event.origin !== window.location.origin || event.data?.type !== 'xr-drive-connect') return
-      const frame = document.querySelector<HTMLIFrameElement>('iframe[title="XR-Code"]')
-      async function connectDrive(): Promise<string | null> {
-        try {
-          const provider = new GoogleAuthProvider()
-          provider.addScope('https://www.googleapis.com/auth/drive.file')
-          provider.setCustomParameters({ prompt: 'consent' })
-          const cred = await signInWithPopup(authClient(), provider)
-          return GoogleAuthProvider.credentialFromResult(cred)?.accessToken || null
-        } catch { return null }
-      }
-      void connectDrive().then(token => {
-        frame?.contentWindow?.postMessage({ type: 'xr-drive-token', token }, window.location.origin)
-      })
+      void connectDrive()
     }
     window.addEventListener('message', handleDrive)
     return () => window.removeEventListener('message', handleDrive)
+  }, [])
+  // redirect-return: Google bounced back after a popup-blocked fallback —
+  // harvest the Drive token and hand it to the app frame
+  useEffect(() => {
+    getRedirectResult(authClient())
+      .then((cred) => {
+        if (!cred || sessionStorage.getItem('xr-drive-pending') !== '1') return
+        const token = GoogleAuthProvider.credentialFromResult(cred)?.accessToken || null
+        sessionStorage.removeItem('xr-drive-pending')
+        sendDriveToken(token)
+      })
+      .catch((e) => {
+        if (sessionStorage.getItem('xr-drive-pending') !== '1') return
+        sessionStorage.removeItem('xr-drive-pending')
+        sendDriveToken(null, (e as Error)?.message || 'redirect failed')
+      })
   }, [])
   if (status === 'ready') return <>{children}</>
   return <>

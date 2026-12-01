@@ -3350,7 +3350,7 @@ $('#chatSearch').addEventListener('input', e => runSearch(e.target.value));
         try{ sessionStorage.setItem('xr-drive-token', ev.data.token); }catch(e){ /* private mode */ }
         tag.textContent = 'Google Drive connected — chat files land in your Drive, one folder per chat.';
         toast('Google Drive connected');
-      }else toast('Drive connect was cancelled');
+      }else toast('Drive connect failed' + (ev.data.error ? ' — ' + ev.data.error : ''));
     };
     window.addEventListener('message', onTok);
     setTimeout(() => { if(!done) window.removeEventListener('message', onTok); }, 180000);
