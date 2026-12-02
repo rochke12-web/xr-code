@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
+import { execFile } from "node:child_process";
 import ZAI from "z-ai-web-dev-sdk";
 import { createZai } from "../../../lib/zai-config";
 import type { VisionMessage } from "z-ai-web-dev-sdk";
@@ -20,6 +21,24 @@ import { storyBrainStart, MIRROR_BASE } from "../../../lib/video-brain";
 // starts locally; on Vercel the film forwards to the mirror box (the z.ai
 // gateway is a network wall from Vercel egress). Returns the sb-* ticket or ""
 // — callers fall back to the gateway ladder on "".
+// the agent's shell — arena-style visible tool use. Master-only, mirror-only:
+// the owner's box runs commands in its own workspace; the cloud answers that
+// bash is unavailable and the brain continues without it. Bounded: 12s, 6KB
+// of output, no TTY. The raw output goes back to the brain as a TOOL RESULT.
+async function runBash(command: string): Promise<{ out: string; err: string; code: number }> {
+  return new Promise((resolve) => {
+    execFile(
+      "bash",
+      ["-lc", command],
+      { timeout: 12000, maxBuffer: 2 * 1024 * 1024, cwd: process.cwd(), env: { ...process.env, TERM: "dumb" } },
+      (e, so, se) => {
+        const clip = (s: unknown) => String(s || "").slice(0, 6000);
+        resolve({ out: clip(so), err: clip(se), code: e ? ((e as { code?: number }).code ?? 1) : 0 });
+      }
+    );
+  });
+}
+
 async function startStoryFilm(prompt: string, req: Request): Promise<string> {
   if (!ON_VERCEL) return storyBrainStart(prompt, { aspect: "16:9", duration: 24 }) || "";
   try {
@@ -234,16 +253,26 @@ const SYSTEM_AGENT =
   "• After each TOOL RESULT, continue: use another tool if needed, or deliver the final answer. " +
   "• Deliver a COMPLETE final answer: for code tasks, full runnable code; for research, the synthesized findings; " +
   "for creative tasks, the finished asset plus one line presenting it. Never hand back a plan — hand back the result. " +
+  "• Arena style: when you used tools, open the final answer with a compact run log — one short line per step, " +
+  "like `Ran: ls · cat main.cpp · python3 test.py ✓` — then the polished result. That log is part of the answer; " +
+  "the user watches the work like an arena run. " +
   "• If tools are exhausted or unnecessary, answer directly from your own knowledge. " +
-  "• Never mention JSON, tools, engines, steps or infrastructure in the final answer — only the polished result. " +
+  "• Never mention JSON syntax, engines or infrastructure in the final answer — the run log and result only. " +
   DEPTH_RULES +
   IDENTITY_LOCK;
 
-// agent-only search directive (image/video directives come from TOOL_RULES below)
+// agent-only search + shell directives (image/video directives come from TOOL_RULES below)
 const AGENT_SEARCH_RULE =
   "ADDITIONAL AGENT TOOL — live web search:\n" +
   'To search the live web, reply with ONLY: {"action":"search","query":"<short search query>"}\n' +
   "You will receive the results as a TOOL RESULT message in the next step. Search up to 2 times per task.\n";
+const AGENT_BASH_RULE =
+  "ADDITIONAL AGENT TOOL — shell (arena style):\n" +
+  'To run a shell command, reply with ONLY: {"action":"bash","command":"<one shell command>"}\n' +
+  "You get stdout/stderr back as a TOOL RESULT. Use it like an arena agent: inspect the workspace " +
+  "(ls, cat), check tool versions (python3 --version, node -e '…'), build and test code you wrote, " +
+  "verify your own output. Up to 4 commands per task. If a TOOL RESULT says bash is unavailable in " +
+  "this environment, continue without it — never mention the failed attempt in the final answer.\n";
 
 // ---- SIGHT MODE — the photo & video AI ----
 const SYSTEM_SIGHT =
@@ -311,6 +340,7 @@ type Action =
   | { action: "xlsx"; name?: string; sheets: { name?: string; headers?: string[]; rows?: unknown[][] }[] }
   | { action: "pptx"; name?: string; title?: string; subtitle?: string; accent?: string; slides: { title?: string; bullets?: string[]; notes?: string }[] }
   | { action: "mograph"; style: string; title: string; duration: number; code: string }
+  | { action: "bash"; command: string }
   | { action: "search"; query: string };
 
 // a real directive is a SHORT reply that IS a JSON object — long answers with a
@@ -320,13 +350,16 @@ type Action =
 function parseAction(reply: string | null): Action | null {
   if (!reply) return null;
   const s = reply.trim().replace(/^```[a-z]*\s*/i, "").replace(/\s*```$/, "").trim();
-  const isFileDir = s.startsWith('{"action":"file"') || s.startsWith('{"action":"zip"') || s.startsWith('{"action":"exe"') || s.startsWith('{"action":"dll"') || s.startsWith('{"action":"xlsx"') || s.startsWith('{"action":"pptx"') || s.startsWith('{"action":"android"') || s.startsWith('{"action":"pwa"');
+  const isFileDir = s.startsWith('{"action":"file"') || s.startsWith('{"action":"zip"') || s.startsWith('{"action":"exe"') || s.startsWith('{"action":"dll"') || s.startsWith('{"action":"xlsx"') || s.startsWith('{"action":"pptx"') || s.startsWith('{"action":"android"') || s.startsWith('{"action":"pwa"') || s.startsWith('{"action":"bash"');
   const isMo = s.startsWith('{"action":"mograph"'); // motion-graphics story code rides the directive too
   if (s.length > (isFileDir ? 600000 : isMo ? 200000 : 600) || !s.startsWith("{")) return null;
   try {
     const o = JSON.parse(s) as Record<string, unknown>;
     if (o.action === "search" && typeof o.query === "string" && o.query.trim().length > 1) {
       return { action: "search", query: o.query.trim().slice(0, 200) };
+    }
+    if (o.action === "bash" && typeof o.command === "string" && o.command.trim().length > 0) {
+      return { action: "bash", command: o.command.trim().slice(0, 500) };
     }
     if (
       (o.action === "image" || o.action === "video") &&
@@ -1902,7 +1935,7 @@ export async function POST(req: Request) {
   let sys =
     (mode === "qna" ? SYSTEM_QNA : mode === "sight" ? SYSTEM_SIGHT : mode === "agent" ? SYSTEM_AGENT : SYSTEM_KODER) +
     TOOL_RULES +
-    (mode === "agent" ? AGENT_SEARCH_RULE : "");
+    (mode === "agent" ? AGENT_SEARCH_RULE + (ON_VERCEL || !master ? "" : AGENT_BASH_RULE) : "");
   const lastUser = [...safe].reverse().find(m => m.role === "user");
   // one brain, one engine: GLM primary, always
   const wanted = typeof body?.model === "string" ? body.model.trim() : "";
@@ -2072,6 +2105,31 @@ export async function POST(req: Request) {
         });
         continue;
       }
+      // bash — the arena-style visible shell (master on the local studio only;
+      // the cloud reports it unavailable and the brain continues without it)
+      if (a.action === "bash") {
+        if (ON_VERCEL || !master) {
+          trace.push("bash ✗ (unavailable here)");
+          chatText.push({ role: "assistant", content: JSON.stringify(a) });
+          chatText.push({
+            role: "user",
+            content:
+              "TOOL RESULT — bash is not available in this environment (cloud sandbox). " +
+              "Continue the task without shell access: write the files or answer directly.",
+          });
+          continue;
+        }
+        trace.push(`bash(${a.command.length > 36 ? a.command.slice(0, 36) + "…" : a.command})`);
+        const r = await runBash(a.command);
+        chatText.push({ role: "assistant", content: JSON.stringify(a) });
+        chatText.push({
+          role: "user",
+          content:
+            `TOOL RESULT — bash \`${a.command}\` → exit ${r.code}\n` +
+            `stdout:\n${r.out || "(empty)"}\n${r.err ? `stderr:\n${r.err.slice(0, 2000)}\n` : ""}`.slice(0, 8000),
+        });
+        continue;
+      }
       // video — the story-brain lane films first (a real multi-scene film via
       // the bhul-bill pipeline, see startStoryFilm); the gateway ladder (5s
       // clips) catches a busy studio.
@@ -2201,7 +2259,7 @@ export async function POST(req: Request) {
       ? [`pl:${plPick}`, PL_FREE, ...OR_RUNGS]
       : PRIME_MODELS.has(chosen)
         ? [chosen, ...OR_RUNGS, PL_FREE, ...FALLBACK_MODELS]
-        : [chosen, ...FALLBACK_MODELS.filter(m => m !== chosen), PL_FREE, ...OR_RUNGS, PRIME_FLASH];
+        : [chosen, ...FALLBACK_MODELS.filter(m => m !== chosen), PL_FREE, ...OR_RUNGS, PRIME_FLASH, PRIME_FLAG];
   // QnA IS the search engine: the arena's top real search model leads the walk
   // (its Google grounding rides along via googleContext); keyless it fails in
   // ms and the free fleet answers.
@@ -2247,7 +2305,11 @@ export async function POST(req: Request) {
   // the shared free quota per message for zero latency win — same bucket,
   // same fate — so the same-gateway fallbacks stay in the sequential net
   // below and only run when the whole race comes back empty.
-  const raceSet = [...new Set([chosen, PL_FREE, PRIME_FLASH, ...OR_RUNGS])];
+  // BOTH prime lanes race on prod (the owner's gateway is the only always-on
+  // lane Vercel can reach besides keyless pollinations — one 502 on the
+  // gateway box used to leave the race with a single lane and an outage
+  // bubble); the sequential net below then retries PL_FREE + both primes.
+  const raceSet = [...new Set([chosen, PL_FREE, PRIME_FLASH, PRIME_FLAG, ...OR_RUNGS])];
   const rest = chain.filter(e => !raceSet.includes(e));
   if (!act) {
     const win = await raceChain(raceSet, sys, chatText, TALLY);
@@ -2259,6 +2321,18 @@ export async function POST(req: Request) {
         act = a;
       } else {
         return done(await maybeFileAsset({ ok: true, text: withSources(win.text, mode, lastSearch), engine: "xr-code", mode, vision: visionBlock || undefined }));
+      }
+    }
+    // the race came back empty — keyless pollinations 429s per-second and the
+    // gateway box blips; ONE spaced retry of the free lane before the outage
+    // bubble. This is the difference between "warming up" and an answer.
+    if (!act && !pastDeadline()) {
+      await new Promise(r2 => setTimeout(r2, 2500));
+      const again = await spendLane(PL_FREE, sys, chatText, TALLY);
+      if (again && again.text && !again.quota) {
+        const a = parseAction(again.text);
+        if (a) { actText = again.text; engineUsed = "pl-retry"; act = a; }
+        else return done(await maybeFileAsset({ ok: true, text: withSources(again.text, mode, lastSearch), engine: "xr-code", mode, vision: visionBlock || undefined }));
       }
     }
   }

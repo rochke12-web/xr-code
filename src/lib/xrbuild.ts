@@ -28,12 +28,21 @@ function repoRoot(): string {
 }
 
 function zigBin(): string | null {
-  const z = path.join(repoRoot(), "toolchain", "zig", "zig");
+  const root = path.join(repoRoot(), "toolchain");
+  // the tarball extracts to zig-x86_64-linux-<ver>/zig — the old code only
+  // ever looked for toolchain/zig/zig, missed the real path, and EVERY exe/dll
+  // ask silently degraded to a source zip
+  const direct = path.join(root, "zig", "zig");
+  if (fs.existsSync(direct)) return direct;
   try {
-    return fs.existsSync(z) ? z : null;
-  } catch {
-    return null;
-  }
+    for (const e of fs.readdirSync(root)) {
+      if (/^zig-.*linux/i.test(e)) {
+        const z = path.join(root, e, "zig");
+        if (fs.existsSync(z)) return z;
+      }
+    }
+  } catch { /* no toolchain dir */ }
+  return null;
 }
 
 // one-time bootstrap: extract the committed tarball into toolchain/ (~3s),

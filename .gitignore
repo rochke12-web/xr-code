@@ -78,3 +78,7 @@ server.log
 db/serp-cache.json
 db/serp-state.json
 db/koderjobs/
+
+# the extracted zig tree is runtime-only (lazy tarball extraction) — never committed
+toolchain/zig-*/
+toolchain/zig/

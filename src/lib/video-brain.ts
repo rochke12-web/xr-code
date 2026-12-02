@@ -11,7 +11,7 @@
 import fs from "fs";
 import path from "path";
 import crypto from "crypto";
-import { spawn } from "child_process";
+import { execFileSync, spawn } from "child_process";
 import { saveAssetBytes } from "./asset-store";
 
 const ROOT = process.cwd();
@@ -45,12 +45,43 @@ function studioBusy(): boolean {
   return false;
 }
 
+// the story-brain toolchain: python3 + playwright chromium + ffmpeg. A host
+// without it (managed preview boxes) must SKIP the lane in ms and let the
+// gateway ladder film instead — a started job that can never render is what
+// produced "the film studio could not finish that clip" on prod. Cached for
+// 5 minutes: the check costs ~50ms and hosts don't grow tools mid-flight.
+let tcOk: boolean | null = null;
+let tcAt = 0;
+function hasToolchain(): boolean {
+  if (tcOk !== null && Date.now() - tcAt < 300_000) return tcOk;
+  tcOk = false;
+  tcAt = Date.now();
+  try {
+    execFileSync("ffmpeg", ["-version"], { timeout: 6000, stdio: "ignore" });
+    execFileSync("python3", ["-c", "import playwright"], { timeout: 12000, stdio: "ignore" });
+    const dirs = [
+      process.env.PLAYWRIGHT_BROWSERS_PATH || "",
+      path.join(process.env.HOME || "", ".cache", "ms-playwright"),
+      "/opt/pw-browsers",
+    ].filter(Boolean);
+    for (const d of dirs) {
+      try {
+        for (const e of fs.readdirSync(d)) {
+          if (/chrom/i.test(e)) { tcOk = true; return true; }
+        }
+      } catch { /* dir missing */ }
+    }
+  } catch { tcOk = false; }
+  return tcOk;
+}
+
 /** Spawn a detached render job; returns its ticket id or null when busy. */
 export function storyBrainStart(
   prompt: string,
   opts: { aspect?: string; duration?: number; style?: string } = {}
 ): string | null {
   try {
+    if (!hasToolchain()) return null; // no ffmpeg/playwright here — the gateway ladder films
     if (studioBusy()) return null;
     fs.mkdirSync(SB_DIR, { recursive: true });
     const id = "sb-" + crypto.randomBytes(6).toString("hex");
