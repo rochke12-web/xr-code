@@ -60,12 +60,12 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     }
   }
 
-  if (!/^[a-f0-9]{16,24}$/.test(id))
+  if (!/^[a-f0-9]{16,24}$/.test(id) && !/^[a-f0-9]{16,24}\.[a-z0-9]{1,5}$/i.test(id))
     return NextResponse.json({ ok: false, error: "bad id" }, { status: 400 });
   // stable asset dir OUTSIDE .next — matches the chat route (survives rebuilds)
   // jpg/jpeg added: the Pollinations fast painter saves .jpg (nano banana saves .png)
   for (const ext of ["png", "jpg", "jpeg", "mp4"]) {
-    const file = path.resolve(assetDir(), id + "." + ext);
+    const file = path.resolve(assetDir(), id.split(".")[0] + "." + ext);
     try {
       const buf = fs.readFileSync(file);
       // sniff the magic bytes, don't trust names: png, jpeg, or an mp4 ftyp box
@@ -81,6 +81,21 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       });
     } catch {
       continue;
+    }
+  }
+  // produced /tmp-fallback shape <hex>.<ext> (firestore save failed and the
+  // bytes went to the instance-local store) — read back through the byte
+  // store while this instance is still warm
+  if (/\.[a-z0-9]{1,5}$/i.test(id)) {
+    const stored = await loadAssetBytes(id);
+    if (stored && stored.buf.length > 0) {
+      return new NextResponse(new Uint8Array(stored.buf), {
+        headers: {
+          "Content-Type": stored.mime,
+          "Content-Disposition": `attachment; filename="${id}"`,
+          "Cache-Control": "private, max-age=60",
+        },
+      });
     }
   }
   // Firestore-backed assets (Vercel: read-only FS — everything stores in assets/<id>)

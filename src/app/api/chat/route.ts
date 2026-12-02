@@ -1653,6 +1653,42 @@ export async function POST(req: Request) {
   // the mirror: auth cookie + guest headers ride along, the mirror runs its
   // own full walk (grounding included) and ships the finished reply verbatim.
   // Any mirror failure falls through to the local walk below — never an error.
+  // produced files the mirror builds land on ITS disk (db/assets) and its
+  // reply carries RELATIVE /api/asset/… urls — the browser resolves those
+  // against VERCEL and every download 404s (Chrome's "Failed - No file").
+  // harvestMirrorAssets() pulls the bytes back across the relay ONCE (the
+  // mirror is up — it just answered), re-stores them in the Firestore-backed
+  // store and hands the client a vercel-native url that outlives the mirror.
+  async function harvestOne(url: string, nameHint?: string): Promise<string | null> {
+    if (!url.startsWith("/api/asset/")) return null;
+    try {
+      const r = await fetch(MIRROR_BASE + url, {
+        headers: { "x-xr-via": "asset-harvest" },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!r.ok) return null;
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (!buf.length || buf.length > 100 * 1024 * 1024) return null;
+      const base = url.split("/").pop() || "";
+      const nm = (nameHint || base.replace(/^[a-f0-9]{16,24}__/, "")) || undefined;
+      return await saveAssetBytes(buf, "application/octet-stream", nm);
+    } catch {
+      return null;
+    }
+  }
+  const harvestMirrorAssets = async (mj: Record<string, unknown>): Promise<void> => {
+    const a = mj.asset as { url?: string; name?: string; cover?: string } | undefined;
+    if (!a || typeof a.url !== "string" || !a.url.startsWith("/api/asset/")) return;
+    const h = await harvestOne(a.url, typeof a.name === "string" ? a.name : undefined);
+    // harvested → native url; pull failed → absolute mirror link so the
+    // browser still downloads from where the bytes actually live
+    // (Content-Disposition: attachment makes cross-origin work)
+    a.url = h !== null ? h : MIRROR_BASE + a.url;
+    if (typeof a.cover === "string" && a.cover.startsWith("/api/asset/")) {
+      const c = await harvestOne(a.cover);
+      if (c) a.cover = c;
+    }
+  };
   if (ON_VERCEL) {
     // the relay MUST settle by ~52s or Vercel kills the function (504) —
     // AbortSignal.timeout proved unreliable in the runtime (a settled mirror
@@ -1679,6 +1715,7 @@ export async function POST(req: Request) {
         ]).catch(() => null)
       : null;
     if (mj?.ok && typeof mj.text === "string" && mj.text.trim()) {
+      await harvestMirrorAssets(mj);
       return NextResponse.json({ ...mj, via: "mirror" });
     }
     if (mj && mj.ok === false && (mj as { retry?: unknown }).retry) {

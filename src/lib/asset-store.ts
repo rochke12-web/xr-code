@@ -108,7 +108,11 @@ export async function saveAssetBytes(buf: Buffer, mime: string, name?: string): 
       return name ? `/api/asset/${id}__${name}` : `/api/asset/${id}`;
     } catch (e) {
       console.error("[asset-store] bytes save failed:", String((e as Error)?.message || e).slice(0, 140));
-      // last resort: /tmp — serves while this instance is warm
+      // last resort — but make it DOWNLOADABLE: a small file rides as a data:
+      // url (the <a download> chip serves it straight from the chat, nothing
+      // on the server to 404 later); only big ones take the instance-local
+      // /tmp store, which serves while this instance is warm
+      if (buf.length <= 400 * 1024) return `data:${mime};base64,${buf.toString("base64")}`;
       return saveToDisk(buf, extOf(mime));
     }
   }
@@ -149,10 +153,19 @@ export async function loadAssetBytes(id: string): Promise<{ buf: Buffer; mime: s
   const plainMime: Record<string, string> = {
     png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", mp4: "video/mp4",
     mp3: "audio/mpeg", wav: "audio/wav", zip: "application/zip", pdf: "application/pdf",
+    html: "text/html", htm: "text/html", txt: "text/plain", md: "text/markdown",
+    js: "text/javascript", css: "text/css", json: "application/json", csv: "text/csv",
+    xml: "application/xml", bin: "application/octet-stream",
   };
   if (tail && plainMime[tail]) {
     try {
       return { buf: fs.readFileSync(path.join(assetDir(), id)), mime: plainMime[tail], name: null };
+    } catch { /* fall through */ }
+  }
+  // generic disk read — any ext any writer ever used, served as bytes
+  if (tail) {
+    try {
+      return { buf: fs.readFileSync(path.join(assetDir(), id)), mime: "application/octet-stream", name: null };
     } catch { /* fall through */ }
   }
   // …then produced <hex>__<name> convention
