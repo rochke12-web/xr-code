@@ -3,6 +3,9 @@
 // round-trip). Usage:
 //   node scripts/decode_payload.js <payload.ts path> <out.html> [--reencode]
 // With --reencode: after writing out.html, XOR-encode it back over payload.ts.
+// NOTE: latin1 (binary-safe) both ways — the payload bytes are NOT valid utf8,
+// a utf8 round-trip corrupts it (multibyte sequences collapse). latin1 maps
+// bytes 1:1 to code points 0-255, so XOR is byte-exact in both directions.
 const fs = require("fs");
 
 const FILE = process.argv[2];
@@ -21,12 +24,11 @@ if (!m) { console.error("APP_B64 not found"); process.exit(1); }
 const cipher = Buffer.from(m[1], "base64");
 const plain = Buffer.alloc(cipher.length);
 for (let i = 0; i < cipher.length; i++) plain[i] = cipher[i] ^ K.charCodeAt(i % K.length);
-const html = plain.toString("utf8");
-fs.writeFileSync(OUT, html);
+fs.writeFileSync(OUT, plain.toString("latin1"), "latin1");
 console.log(`decoded ${FILE} -> ${OUT} (${cipher.length} bytes)`);
 
 if (RE) {
-  const buf = Buffer.from(fs.readFileSync(OUT, "utf8"), "utf8");
+  const buf = Buffer.from(fs.readFileSync(OUT, "utf8"), "latin1");
   const nc = Buffer.alloc(buf.length);
   for (let i = 0; i < buf.length; i++) nc[i] = buf[i] ^ K.charCodeAt(i % K.length);
   const header = src.slice(0, m.index);

@@ -1,0 +1,230 @@
+<script>
+/* Google Drive connect - chat storage wiring (appended patch).
+   Protocol with the sign-in gate (google-signin-gate.tsx):
+     payload -> parent : {type:'xr-drive-connect'}
+     parent  -> payload: {type:'xr-drive-token', token, error}
+   Chat files land in the 128MB per-chat workspace via /api/space
+   (drive backend = one folder per chat in the user's own Drive,
+    named "XR-Code - <chat title>", files reader-anyoneWithLink). */
+(function () {
+  'use strict';
+  var TOKKEY = 'xr-drive-token';
+  var SENT = {}; // dedupe space-puts by asset url
+  function tok() { try { return sessionStorage.getItem(TOKKEY) || ''; } catch (e) { return ''; } }
+  function setTok(t) { try { t ? sessionStorage.setItem(TOKKEY, t) : sessionStorage.removeItem(TOKKEY); } catch (e) {} }
+  function driveHeaders() { var t = tok(); return t ? { 'x-xr-drive-token': t } : {}; }
+
+  // the app's own header helper points at the same session key
+  try { window.xrDriveHeaders = driveHeaders; } catch (e) {}
+
+  function setBtnLabel(b, text) {
+    // keep the icon node, swap only the text nodes
+    var had = false;
+    for (var i = 0; i < b.childNodes.length; i++) {
+      var n = b.childNodes[i];
+      if (n.nodeType === 3) { n.data = had ? '' : (' ' + text + ' '); had = true; }
+    }
+    if (!had) b.appendChild(document.createTextNode(' ' + text + ' '));
+  }
+
+  function paintState() {
+    var b = document.getElementById('spaceDriveBtn');
+    var tag = document.getElementById('spaceTag');
+    var note = document.getElementById('spaceNote');
+    if (b) setBtnLabel(b, tok() ? 'Google Drive connected ' : 'Connect Google Drive');
+    if (b) b.title = tok()
+      ? 'Chat files land in your own Google Drive - one folder per chat. Click to reconnect.'
+      : 'Chat files land in your own Google Drive - one folder per chat, 128 MB each.';
+    if (tag) tag.textContent = tok() ? 'Drive - 128 MB/chat' : '128 MB/chat';
+    if (note) note.textContent = tok()
+      ? 'Connected: chat files land in your Google Drive - one folder per chat, named after the chat (128 MB each). Only XR-Code\'s own folder is reachable, nothing else.'
+      : 'Every chat owns a 128 MB workspace. Files you attach and files XR Code makes stay in it and stay downloadable. Connect your Google Drive and chat files land there - one folder per chat, named after the chat.';
+  }
+
+  function askConnect() {
+    try { (window.parent || window).postMessage({ type: 'xr-drive-connect' }, window.location.origin); } catch (e) {}
+  }
+
+  function wireBtn() {
+    var b = document.getElementById('spaceDriveBtn');
+    if (b && !b.__xrDriveWired) { b.__xrDriveWired = true; b.addEventListener('click', askConnect); }
+    paintState();
+  }
+
+  // gate -> token (and failures - the tag says so, the note keeps its how-to)
+  window.addEventListener('message', function (ev) {
+    try {
+      if (ev.origin !== window.location.origin) return;
+      var d = ev.data || {};
+      if (d.type !== 'xr-drive-token') return;
+      setTok(d.token || '');
+      paintState();
+      if (!d.token && d.error) {
+        var tag = document.getElementById('spaceTag');
+        if (tag) tag.textContent = 'Drive connect failed - try again';
+      }
+    } catch (e) {}
+  });
+
+  // ---- chat space sends --------------------------------------------------
+  function chatIdOf(chat) {
+    if (!chat || typeof chat !== 'object') return { id: '', title: 'Chat' };
+    var keys = Object.keys(chat), idKey = null, titleKey = null;
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      if (!idKey && /^id$|chatid/i.test(k) && typeof chat[k] === 'string' && chat[k]) idKey = k;
+      if (!titleKey && /^(title|name|h|heading)$/i.test(k) && typeof chat[k] === 'string' && chat[k]) titleKey = k;
+    }
+    var title = (titleKey && chat[titleKey]) || 'Chat';
+    var id = (idKey && chat[idKey]) || '';
+    if (!id) id = 'xr' + Math.abs(String(title).split('').reduce(function (a, c) { return (a * 31 + c.charCodeAt(0)) | 0; }, 7)).toString(36);
+    return { id: String(id).slice(0, 80), title: String(title).slice(0, 80) };
+  }
+
+  // the app calls this for every attachment that should live in the chat's
+  // workspace - was CALLED but never DEFINED (the whole drive chain was dead)
+  window.__xrSpaceSend = function (file, data, chat) {
+    try {
+      var c = chatIdOf(chat);
+      if (c.id) window.__xrSpaceChat = c;
+      if (!file || !data || file.u) return;
+      var name = String(file.name || 'file').slice(0, 100);
+      var b64 = String(data);
+      if (b64.slice(0, 5) === 'data:' && b64.indexOf(',') >= 0) b64 = b64.slice(b64.indexOf(',') + 1);
+      if (b64.length > 4400000) return; // Vercel body limit - the data URL stays local
+      fetch('/api/space', {
+        method: 'POST',
+        headers: Object.assign({ 'Content-Type': 'application/json' }, driveHeaders()),
+        body: JSON.stringify({ op: 'put', chatId: c.id, title: c.title, name: name, data: b64 })
+      }).then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (j) {
+          if (j && j.ok && j.url) {
+            try { file.u = j.url; file.__xrSpaceUrl = j.url; } catch (e) {}
+          }
+        }).catch(function () {});
+    } catch (e) {}
+  };
+
+  // produced-file urls stamped on message files persist on the next cloud sync
+  function sweepChats(chats) {
+    try {
+      if (!Array.isArray(chats)) return;
+      chats.forEach(function (c) {
+        if (!c || !Array.isArray(c.msgs)) return;
+        c.msgs.forEach(function (m) {
+          var files = m && (m.files || m.attachments);
+          if (!Array.isArray(files)) return;
+          files.forEach(function (f) {
+            if (f && f.__xrSpaceUrl && !f.u) { f.u = f.__xrSpaceUrl; delete f.__xrSpaceUrl; }
+          });
+        });
+      });
+    } catch (e) {}
+  }
+
+  function blobToB64(b) {
+    return new Promise(function (res) {
+      var fr = new FileReader();
+      fr.onload = function () { res(fr.result); };
+      fr.onerror = function () { res(null); };
+      fr.readAsDataURL(b);
+    });
+  }
+
+  function spacePut(url, name) {
+    var c = window.__xrSpaceChat;
+    if (!c || !c.id || !url || SENT[url]) return;
+    SENT[url] = 1;
+    fetch(url).then(function (r) { return r.ok ? r.blob() : null; })
+      .then(blobToB64)
+      .then(function (d) {
+        if (!d) return;
+        return fetch('/api/space', {
+          method: 'POST',
+          headers: Object.assign({ 'Content-Type': 'application/json' }, driveHeaders()),
+          body: JSON.stringify({
+            op: 'put', chatId: c.id, title: c.title, name: String(name).slice(0, 100),
+            data: String(d).split(',')[1]
+          })
+        });
+      }).catch(function () {});
+  }
+  function assetName(u) {
+    try { return decodeURIComponent((u.split('__')[1] || u.split('/').pop() || 'file')); }
+    catch (e) { return 'file'; }
+  }
+
+  function offerAssets(j) {
+    try {
+      if (!j || typeof j !== 'object') return;
+      var urls = [];
+      if (j.asset && j.asset.url) urls.push(j.asset.url);
+      if (typeof j.text === 'string')
+        (j.text.match(/\/api\/asset\/[A-Za-z0-9._%-]+/g) || []).forEach(function (u) { urls.push(u); });
+      urls.forEach(function (u) { spacePut(u, assetName(u)); });
+    } catch (e) {}
+  }
+
+  // ---- fetch wrapper -----------------------------------------------------
+  var of = window.fetch;
+  window.fetch = function (u, o) {
+    try {
+      var url = typeof u === 'string' ? u : (u && u.url) || '';
+      o = o || {};
+      if (url.indexOf('/api/chat') >= 0 || url.indexOf('/api/space') >= 0) {
+        var h = Object.assign({}, o.headers || {});
+        var dh = driveHeaders();
+        for (var k in dh) if (!(k in h)) h[k] = dh[k];
+        o.headers = h;
+      }
+      var p = of.call(window, u, o);
+      if (url.indexOf('/api/chats') >= 0 && (o.method || 'GET').toUpperCase() === 'PUT') {
+        try {
+          var body = typeof o.body === 'string' ? JSON.parse(o.body) : null;
+          if (body && Array.isArray(body.chats)) {
+            sweepChats(body.chats);
+            var best = null;
+            body.chats.forEach(function (c) { if (c && (!best || (c.ts || 0) > (best.ts || 0))) best = c; });
+            var cc = chatIdOf(best);
+            if (cc.id) window.__xrSpaceChat = cc;
+          }
+        } catch (e) {}
+      }
+      if (url.indexOf('/api/chat') >= 0) {
+        p.then(function (r) { try { r.clone().json().then(offerAssets).catch(function () {}); } catch (e) {} }).catch(function () {});
+      }
+      return p;
+    } catch (e) { return of.call(window, u, o); }
+  };
+
+  // render-time fallback: produced-file links appearing in the chat also land
+  // in the chat space (covers shapes the reply JSON doesn't surface)
+  var mo = new MutationObserver(function (muts) {
+    try {
+      muts.forEach(function (m) {
+        m.addedNodes.forEach(function (n) {
+          if (n.nodeType !== 1) return;
+          var as = n.matches && n.matches('a[href*="/api/asset/"]')
+            ? [n]
+            : (n.querySelectorAll ? Array.prototype.slice.call(n.querySelectorAll('a[href*="/api/asset/"]')) : []);
+          as.forEach(function (a) { var u = a.getAttribute('href'); if (u) spacePut(u, assetName(u)); });
+        });
+      });
+    } catch (e) {}
+  });
+  function startObserver() {
+    var m = document.getElementById('msgs');
+    if (m) mo.observe(m, { childList: true, subtree: true });
+    else setTimeout(startObserver, 800);
+  }
+  setTimeout(startObserver, 600);
+  setTimeout(wireBtn, 300);
+  document.addEventListener('click', function (ev) {
+    try {
+      var t = ev.target;
+      if (t && t.closest && t.closest('#spacePanel')) paintState();
+    } catch (e) {}
+  }, true);
+  window.__xrDriveRepaint = paintState;
+})();
+</script>
