@@ -10,7 +10,8 @@ import { createZai } from "./zai-config";
 import { mediaOverLimit, addMedia } from "./xrstore";
 
 let ZAI_DEAD = false;
-async function getZAI(): Promise<InstanceType<typeof ZAI.create> | null> {
+type ZAIClient = Awaited<ReturnType<typeof ZAI.create>>;
+async function getZAI(): Promise<ZAIClient | null> {
   if (ZAI_DEAD) return null;
   try {
     return await createZai();
@@ -89,19 +90,20 @@ export async function startVideoGen(
 }
 
 // ONE poll per call (8s cap) — the client drives the retry cadence.
+type VTaskResult = { task_status?: string; video_result?: { url?: string; cover_image_url?: string }[] };
 export async function pollVideoGen(
   tid: string,
   uid: string
 ): Promise<{ done?: boolean; failed?: boolean; url?: string; cover?: string; error?: string }> {
   const zai = await getZAI();
   if (!zai) return { error: "engine" };
-  let r: { task_status?: string; video_result?: { url?: string; cover_image_url?: string }[] } | null = null;
+  let r: VTaskResult | null = null;
   for (let q = 0; q < 2 && !r; q++) {
     try {
       r = (await Promise.race([
         zai.async.result.query(tid),
         new Promise<null>(x => setTimeout(() => x(null), 8000)),
-      ])) as typeof r;
+      ])) as VTaskResult | null;
     } catch (e) {
       console.error("[videogen] query threw:", String(e).slice(0, 140));
     }

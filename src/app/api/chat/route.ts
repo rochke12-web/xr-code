@@ -256,15 +256,17 @@ const TOOL_RULES =
   "If the user asks for an Excel sheet, spreadsheet, workbook, table with formulas, budget, report or data as a REAL .xlsx file, reply with ONLY:\n" +
   '{"action":"xlsx","name":"<file>.xlsx","sheets":[{"name":"<tab name>","headers":["Item","Qty","Price"],"rows":[["Nails",100,1.5],["Total",{"formula":"SUM(B2:B3)"},2.5]]}]}\n' +
   '(the server builds the REAL styled .xlsx — bold frozen header row with filters, auto column widths, numbers as real numbers, strings starting with "=" become live formulas. Up to 8 sheets × 4000 rows. Use for ANY spreadsheet/data/finance/report ask.)\n' +
+  "XLSX QUALITY BAR — deliver a real workbook, never a token demo: data asks get 30-200+ rows of plausible, varied, internally consistent data (realistic names/dates/amounts — no 'Item1, Item2'); structure it as 2-4 sheets — a raw DATA sheet, a SUMMARY/DASHBOARD sheet with live cross-sheet formulas (SUM, AVERAGE, COUNTIF, SUMIF, IF), and when useful a breakdown sheet; write formulas that reference other sheets; numbers stay numbers.\n" +
   "If the user asks for a PowerPoint, presentation, slides, pitch deck or PPT, reply with ONLY:\n" +
   '{"action":"pptx","name":"<file>.pptx","title":"<deck title>","subtitle":"<optional one-liner>","accent":"2563EB","slides":[{"title":"<slide title>","bullets":["<point one>","<point two>"],"notes":"<optional speaker notes>"}]}\n' +
-  "(the server builds the REAL 16:9 .pptx — accent-colored title slide plus content slides with bullets, slide numbers and speaker notes. 3-10 slides, up to 6 bullets each, keep every bullet one line. Use for ANY presentation/slide/deck ask.)\n" +
+  "(the server builds the REAL 16:9 .pptx — accent-colored title slide plus content slides with bullets, slide numbers and speaker notes. Use for ANY presentation/slide/deck ask.)\n" +
+  "PPTX QUALITY BAR — 8-14 slides that read like a consultant wrote them: every title is a statement or takeaway (never 'Introduction'/'Slide 3'); 4-6 bullets each with SPECIFIC facts, numbers, names or examples (never filler like 'Many benefits exist'); speaker notes of 1-2 spoken sentences on EVERY slide; a strong closing slide with a call to action.\n" +
   "If the user asks for a ZIP archive or several files at once (a small project, a bundle), reply with ONLY:\n" +
   '{"action":"zip","name":"<archive-name>","files":[{"name":"<file1.ext>","content":"<full content>"},{"name":"<file2.ext>","content":"<full content>"}]}\n' +
-  "File rules: up to 12 files, each under 30000 characters; keep the user's requested extension exactly (.xml, .md, .cpp, .py, .json, .html, .csv …). Produce COMPLETE, working content — never placeholders. Keep every file COMPACT — under 6000 characters: tight complete code, no filler comments, no repeated blocks (a compact page that works beats a sprawling one that never finishes).\n" +
+  "FILE QUALITY BAR — write the COMPLETE, production-grade thing, never a skeleton: full logic with input validation, error handling, sensible helpers, docstrings and a demo main() or example usage where it teaches. Each file may use up to 28000 characters — real depth is the goal, an incomplete file is the ONLY failure. Keep the user's requested extension exactly (.xml, .md, .cpp, .py, .json, .html, .csv …). An HTML/website ask is a finished page: full styling, real content, responsive, works on phone and desktop. A Python/C++/JS ask is a finished program: runs end to end, handles bad input, includes a small demo when run.\n" +
   "If the user asks you to BUILD a real Windows .exe program, .dll library, executable, compiled app or game (they will say exe / dll / executable / compile), reply with ONLY:\n" +
   '{"action":"exe","name":"<short-program-name>","lang":"c","files":[{"name":"main.c","content":"<complete compilable C source>"}]}\n' +
-  '(use "lang":"cpp" and name the source main.cpp for C++; use "action":"dll" and mark exports with __declspec(dllexport) for a library). The server cross-compiles REAL Windows x64 binaries (zig cc). Write complete standard-library C/C++: a console main() that does exactly what the user asked, output via printf/cout, no external libraries, no OS-specific headers beyond windows.h basics. Up to 12 files (main source + headers).\n' +
+  '(use "lang":"cpp" and name the source main.cpp for C++; use "action":"dll" and mark exports with __declspec(dllexport) for a library). The server cross-compiles REAL Windows x64 binaries (zig cc). Write complete standard-library C/C++ — a finished program, never a skeleton: structured code with functions, validation, error handling and helpful output. A tool ask = real functionality (menus, loops, file read/write where it fits); a game ask = a PLAYABLE game (title screen, input loop, clear rules, win/lose states, scoreboard). No external libraries, no OS-specific headers beyond windows.h basics. Up to 12 files (main source + headers).\n' +
   "For a compiled binary in any OTHER language (Python, C#, Go, Java, Rust …) native exe is not possible — use the zip directive with the full source, a build script and a README, and say plainly that it compiles locally.\n" +
   "If the user asks for an ANDROID app, .apk, mobile app or phone app, reply with ONLY:\n" +
   '{"action":"android","name":"<App Name>","files":[{"name":"MainActivity.kt","content":"<complete Kotlin source>"},{"name":"activity_main.xml","content":"<optional layout xml>"}]}\n' +
@@ -340,7 +342,7 @@ function parseAction(reply: string | null): Action | null {
           name: String((f as { name?: unknown })?.name || "").trim().replace(/\s+/g, "_"),
           content: String((f as { content?: unknown })?.content ?? ""),
         }))
-        .filter((f) => safeName.test(f.name) && f.content.length > 0 && f.content.length <= 30000)
+        .filter((f) => safeName.test(f.name) && f.content.length > 0 && f.content.length <= 60000)
         .slice(0, 12);
       if (!files.length) return null;
       const nm = typeof o.name === "string" && safeName.test(o.name.trim()) ? o.name.trim().replace(/\s+/g, "_") : files[0].name;
@@ -364,7 +366,7 @@ function parseAction(reply: string | null): Action | null {
           name: String((f as { name?: unknown })?.name || "").trim().replace(/\\/g, "/").replace(/^\/+/, ""),
           content: String((f as { content?: unknown })?.content ?? ""),
         }))
-        .filter((f) => pathSafe.test(f.name) && !f.name.includes("..") && f.content.length > 0 && f.content.length <= 30000)
+        .filter((f) => pathSafe.test(f.name) && !f.name.includes("..") && f.content.length > 0 && f.content.length <= 60000)
         .slice(0, 20);
       if (!files.length) return null;
       const nm = String(o.name || "XR App").replace(/[\\/:*?"<>|]/g, "").trim().slice(0, 40) || files[0].name.replace(/\.[a-z]+$/i, "") || "XR App";
@@ -1821,12 +1823,17 @@ export async function POST(req: Request) {
   const lastUser = [...safe].reverse().find(m => m.role === "user");
   // one brain, one engine: GLM primary, always
   const wanted = typeof body?.model === "string" ? body.model.trim() : "";
-  const chosen = orResolve(wanted) // OpenRouter picks — "or:<any catalog id>"
+  let chosen = orResolve(wanted) // OpenRouter picks — "or:<any catalog id>"
     ? wanted
     : KNOWN_MODELS.has(wanted)
     ? wanted
     : SEARCH_RANKING[wanted] ||
       (/^[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9.:-]{1,60}$/i.test(wanted) ? wanted : PRIMARY);
+  // file-build jobs author REAL artifacts — the fast default brain writes
+  // quick chat answers well but ships skeleton files, so the detached job
+  // (which has a 100s window, not 45s) leads with the heaviest free brain.
+  // An explicit user pick (prime / kimi / an arena id) is always respected.
+  if (FILE_MODE && chosen === PRIMARY) chosen = "glm-4.6";
   // the user is talking about THEIR attachment — web search would only distract.
   // GLM ALWAYS RIDES GOOGLE: Koder and QnA ground every real question in live
   // Google results and the reply ends with a canonical Sources list
@@ -2030,7 +2037,7 @@ export async function POST(req: Request) {
         const prefix = trace.length ? `Agent · ${trace.join(" → ")}\n\n` : "";
       return done({
         ok: true,
-        text: prefix + (composed.text || (a.action === "image" ? "Here it is — freshly generated for you." : a.action === "video" ? "Here's your clip — freshly generated for you." : "Here's your file — ready to download.")),
+        text: prefix + (composed.text || (a.action === "image" ? "Here it is — freshly generated for you." : "Here's your file — ready to download.")),
         engine: "xr-code",
         mode,
         asset: { type: asset.kind || a.action, ...asset, prompt: (a as { prompt: string }).prompt },

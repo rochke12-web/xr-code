@@ -45,7 +45,7 @@ function run(cmd: string, args: string[], { timeout = 300000 }: { timeout?: numb
     const t = setTimeout(() => { try { p.kill("SIGKILL"); } catch {} }, timeout);
     p.stdout.on("data", (d) => { out += d; if (out.length > 100000) out = out.slice(-50000); });
     p.stderr.on("data", (d) => { err += d; if (err.length > 100000) err = out.slice(-50000); });
-    p.on("close", (code) => { clearTimeout(t); resolve({ code, out, err }); });
+    p.on("close", (code) => { clearTimeout(t); resolve({ code: typeof code === "number" ? code : -1, out, err }); });
     p.on("error", (e) => { clearTimeout(t); resolve({ code: -1, out, err: String(e) }); });
   });
 }

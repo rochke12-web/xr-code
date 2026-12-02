@@ -87,7 +87,7 @@ export async function buildPptx(spec: PptxSpec): Promise<Buffer> {
   // title slide — accent bar, big title, subtitle
   const t = p.addSlide();
   t.background = { color: "FFFFFF" };
-  t.addShape(p.ShapeType.rect, { x: 0, y: 0, w: "full", h: 0.14, fill: { color: accent } });
+  t.addShape(p.ShapeType.rect, { x: 0, y: 0, w: "100%", h: 0.14, fill: { color: accent } });
   t.addText(spec.title || "Presentation", {
     x: 0.7, y: 2.0, w: 8.6, h: 1.4, fontSize: 36, bold: true, color: "1A1A2E", fontFace: "Calibri",
   });
@@ -101,7 +101,7 @@ export async function buildPptx(spec: PptxSpec): Promise<Buffer> {
   for (const [i, s] of slides.entries()) {
     const sl = p.addSlide();
     sl.background = { color: "FFFFFF" };
-    sl.addShape(p.ShapeType.rect, { x: 0, y: 0, w: "full", h: 0.08, fill: { color: accent } });
+    sl.addShape(p.ShapeType.rect, { x: 0, y: 0, w: "100%", h: 0.08, fill: { color: accent } });
     if (s.title) {
       sl.addText(s.title.slice(0, 120), {
         x: 0.6, y: 0.45, w: 8.8, h: 0.85, fontSize: 26, bold: true, color: "1A1A2E", fontFace: "Calibri",

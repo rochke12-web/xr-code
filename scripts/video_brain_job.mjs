@@ -150,11 +150,83 @@ function shimHelpers(txt, id) {
 // the client polls ~5 min, so stay well inside that window
 const D = Math.max(10, Math.min(40, Number(req.duration) >= 10 ? Number(req.duration) : 24));
 
-async function main() {
-  // ---- stage 1: GLM writes story.js ----
-  setJob({ stage: "story", note: "writing the storyboard…", prompt: String(req.prompt || "").slice(0, 500) });
+// ---- one bounded GLM completion, thinking off ----
+async function ask(model, system, user, capMs = 200000) {
+  const zai = await ZAI.create();
+  const res = (await Promise.race([
+    zai.chat.completions.create({
+      model,
+      messages: [{ role: "system", content: system }, { role: "user", content: user }],
+      thinking: { type: "disabled" },
+    }),
+    new Promise((r) => setTimeout(() => r(null), capMs)),
+  ]));
+  return String(res?.choices?.[0]?.message?.content || "").trim();
+}
+
+// ---- stage 1a: STORYBOARD PLAN — the bhul-bill builder's algorithm ----
+// The brain plans the film BEFORE writing a single line of graphics code:
+// the prompt decomposes into 4-8 scenes cut every ~3s (one idea per card),
+// each with a scene tag, an on-screen caption and a concrete key visual.
+// The same discipline the Bangla story builder uses — scenes split at
+// place/time/idea changes, captions carry the narration's key words —
+// driven purely by the user's prompt.
+async function planStory() {
+  const SYS =
+    "You are the storyboard planner of an automated motion-graphics video factory. Output ONLY JSON — no fences, no commentary:\n" +
+    '{"scenes":[{"tag":"<=4 words","sec":<2.5-5 seconds>,"caption":"<=9 words shown on screen","visual":"<exactly what this scene draws: objects, layout, motion>"}]}\n' +
+    "Rules: 4-8 scenes. Scene 1 = a HOOK (bold statement about the topic). The LAST scene = a closing card (the takeaway / call to action). Middle scenes follow the prompt's arc — a new scene at every change of place, time, idea or aspect (the bhul-bill cutting rule). Every scene VISUALLY shows its idea (an object, a number, a comparison, a process), never just a title. Captions and tags in the user's language. Numbers must be real or clearly illustrative — never invent statistics. sec values must sum to roughly the film length.";
+  for (const model of ["glm-4.6", "glm-4.5-flash"]) {
+    try {
+      const raw = await ask(
+        model,
+        SYS,
+        `Topic: ${String(req.prompt || "").slice(0, 1200)}\nFilm length: ${D} seconds.\nPlan the scenes now.`,
+        150000
+      );
+      const m = raw.match(/\{[\s\S]*\}/);
+      if (!m) continue;
+      const o = JSON.parse(m[0]);
+      const scenes = Array.isArray(o.scenes) ? o.scenes.filter((s) => s && typeof s === "object") : [];
+      if (scenes.length < 3) continue;
+      return scenes
+        .slice(0, 8)
+        .map((s) => ({
+          tag: String(s.tag || "").slice(0, 40),
+          caption: String(s.caption || "").slice(0, 90),
+          visual: String(s.visual || "").slice(0, 220),
+          sec: Math.max(2, Math.min(6, Number(s.sec) || 3.5)),
+        }));
+    } catch (e) {
+      console.error("[video-brain] plan attempt failed:", model, String(e).slice(0, 120));
+    }
+  }
+  return null;
+}
+
+// the plan's seconds normalize to windows covering EXACTLY D — deterministic
+// pacing, cut boundaries the writer can gate scenes to
+function windowsOf(scenes) {
+  const total = scenes.reduce((a, s) => a + s.sec, 0) || 1;
+  let t = 0;
+  return scenes.map((s, i) => {
+    const dur = i === scenes.length - 1 ? Math.max(2, +(D - t).toFixed(2)) : Math.max(1.5, +((s.sec / total) * D).toFixed(2));
+    const w = { tag: s.tag, caption: s.caption, visual: s.visual, a: +t.toFixed(2), b: +(t + dur).toFixed(2) };
+    t = +(t + dur).toFixed(2);
+    return w;
+  });
+}
+
+// ---- stage 1b: WRITE story.js — the graphics brain implements the plan ----
+async function writeStory(plan, model) {
   let styleCard = "";
   try { styleCard = fs.readFileSync(path.join(SKILL, "styles", styleId, "style.md"), "utf8").slice(0, 3500); } catch {}
+  const planTxt = plan
+    .map(
+      (w, i) =>
+        `Scene ${i + 1} [${w.a}s-${w.b}s] tag="${w.tag}" caption="${w.caption}"\n  draws: ${w.visual}`
+    )
+    .join("\n");
   const SYSTEM = `You are the graphics writer of an automated video factory. You output ONLY JavaScript — the contents of a story.js file — no markdown fences, no commentary.
 
 The runtime page loads, in order: engine/universal.js (defines UVK), styles/${styleId}/base.js (defines CM helpers, SFX kit, palette C, fonts), then YOUR story.js, then engine/player.js which reads window.DURATION and window.SPANS from your EDIT.
@@ -181,47 +253,54 @@ CRITICAL — this film has NO FOOTAGE:
 - A scene helper returns a function; call it with LOCAL time inside draw(), gated to its window, e.g.
   var s1 = UVK.scene((c, t) => UVK.statement(c, t, { text: '...', accentWord: 'X' }));
   draw(c, t) { UVK.bg(c, t); if (t < 3.2) s1(c, t); else if (t < 7) s2(c, t - 3.2); ... }
+${plan ? `- STORYBOARD (implement EXACTLY these scenes, in this order, gated to these windows — cut exactly at the boundaries):
+${planTxt}
+- each scene draws its stated visual with its caption as kinetic on-screen text (accent the key word via the style's accent color); the scene's tag guides the visual language, it is NOT drawn as a label
+- every scene keeps something alive (entrance springs, drift, a counter); the LAST window is the UVK.end closing card
+- scenes may compose helpers (statement + stat, list + icons drawn with canvas paths) to honor "draws:"`
+: `- FILM PLAN: ${D}s total. Beat 1 (0-3s): a hook statement. 3-6 middle beats (~3-4s each): the idea, developed with 2-4 different scene types. Final beat (~3s): UVK.end closing card. One new element every 0.3-1s.`}
 - Keep every frame well under 50 ms: cache static layers offscreen, no loops over thousands of items.
 - Keep all text in the user's language. Facts and numbers must be real — never invent statistics.
-- SOUND NAMES — the kit has ONLY these (inventing one crashes the film): ${SFX.join(", ")}.
+- SOUND NAMES — the kit has ONLY these (inventing one crashes the film): ${SFX.join(", ")}. Map each scene's entrance to whoosh/pop/slam/tick per the style card.
 - HELPERS — use ONLY what the style kit and UVK actually define (the UVK scenes listed above, plus basic canvas 2D and CM.rng/CM.noise1/CM.layer). NEVER invent CM.* easing or UVK.* helper names — check yourself before every call; unknown ones break or degrade the film.
 
 STYLE CARD (obey its palette, type, motion and sound rules):
-${styleCard}
+${styleCard}`;
+  const res = await ask(model, SYSTEM, `Topic: ${String(req.prompt || "").slice(0, 1200)}\n\nWrite story.js now. Output only the code.`);
+  let txt = res.replace(/^```[a-z]*\s*/i, "").replace(/```\s*$/i, "").trim();
+  if (!/EDIT\s*=/.test(txt) || !/draw\s*\(/.test(txt) || !/score\s*\(/.test(txt) || !/SPANS/.test(txt)) {
+    throw new Error("missing EDIT contract pieces");
+  }
+  txt = repairSfx(txt).txt; // invented kit names → 'pop' before they can crash the render
+  txt = shimHelpers(txt, styleId); // invented helpers → safe shims
+  const p = path.join(jobDir, "story.js");
+  fs.writeFileSync(p, txt);
+  const chk = await sh("node", ["--check", p], { timeout: 30000 });
+  if (chk.err) throw new Error("syntax: " + chk.stderr.slice(0, 300));
+  return txt;
+}
 
-FILM PLAN: ${D}s total. Beat 1 (0-3s): a hook statement. 3-6 middle beats (~3-4s each): the idea, developed with 2-4 different scene types. Final beat (~3s): UVK.end closing card. One new element every 0.3-1s. Sound: map entrances to whoosh/pop/slam/tick per the style card.`;
-
-  const zai = await ZAI.create();
-  const MODELS = ["glm-4.5-flash", "glm-4.6"];
+async function main() {
+  // ---- stage 1: plan the storyboard, then write story.js from it ----
+  setJob({ stage: "story", note: "planning the storyboard…", prompt: String(req.prompt || "").slice(0, 500) });
+  const plan = await planStory();
+  if (plan) setJob({ note: `storyboard ready — ${plan.length} scenes…`, scenes: plan.length });
   let story = "";
   let lastErr = "";
-  for (let attempt = 0; attempt < 3 && !story; attempt++) {
-    const model = MODELS[Math.min(attempt, MODELS.length - 1)];
+  let usedModel = "";
+  const BRAINS = ["glm-4.6", "glm-4.6", "glm-4.5-flash"]; // heaviest brain leads; flash catches its bad days
+  for (let attempt = 0; attempt < BRAINS.length && !story; attempt++) {
     try {
-      const res = (await Promise.race([
-        zai.chat.completions.create({
-          model,
-          messages: [
-            { role: "system", content: SYSTEM },
-            { role: "user", content: `Topic: ${String(req.prompt).slice(0, 1200)}\n\nWrite story.js now. Output only the code.` },
-          ],
-          thinking: { type: "disabled" },
-        }),
-        new Promise((r) => setTimeout(() => r(null), 200000)),
-      ]));
-      let txt = String(res?.choices?.[0]?.message?.content || "").trim();
-      txt = txt.replace(/^```[a-z]*\s*/i, "").replace(/```\s*$/i, "").trim();
-      if (!/EDIT\s*=/.test(txt) || !/draw\s*\(/.test(txt) || !/score\s*\(/.test(txt) || !/SPANS/.test(txt)) {
-        lastErr = "missing EDIT contract pieces"; continue;
+      story = await writeStory(plan, BRAINS[attempt]);
+      usedModel = BRAINS[attempt];
+    } catch (e) {
+      lastErr = String((e && e.message) || e).slice(0, 300);
+      // a plan the writer keeps failing on is worse than no plan — one
+      // planless fallback keeps the factory moving
+      if (plan && attempt === 1) {
+        try { story = await writeStory(null, BRAINS[2]); usedModel = BRAINS[2]; } catch (e2) { lastErr = String((e2 && e2.message) || e2).slice(0, 300); }
       }
-      txt = repairSfx(txt).txt; // invented kit names → 'pop' before they can crash the render
-      txt = shimHelpers(txt, styleId); // invented helpers → safe shims
-      const p = path.join(jobDir, "story.js");
-      fs.writeFileSync(p, txt);
-      const chk = await sh("node", ["--check", p], { timeout: 30000 });
-      if (chk.err) { lastErr = "syntax: " + chk.stderr.slice(0, 300); continue; }
-      story = txt;
-    } catch (e) { lastErr = String((e && e.message) || e).slice(0, 300); }
+    }
   }
   if (!story) throw new Error("story writing failed: " + lastErr);
 
@@ -265,6 +344,80 @@ FILM PLAN: ${D}s total. Beat 1 (0-3s): a hook statement. 3-6 middle beats (~3-4s
   }
   if (r.err || !fs.existsSync(path.join(jobDir, "final.mp4"))) {
     throw new Error("render failed: " + ((r && (r.stderr || r.stdout)) || "no output").slice(-600));
+  }
+  // ---- stage 4: FILM QA — the stills check, mechanically ----
+  // bhul-bill renders a contact sheet and LOOKS at it before delivering; a
+  // detached job sees through ffprobe + brightness stats instead: a film that
+  // is mostly black, or never changes at all, fails the check and gets ONE
+  // bounded re-film on the alternate brain. Whatever survives ships — a real
+  // film beats no film.
+  const finalPath = path.join(jobDir, "final.mp4");
+  async function filmStats(file) {
+    const probe = await sh("ffprobe", ["-v", "error", "-select_streams", "v:0",
+      "-show_entries", "stream=width,height,duration", "-of", "json", file], { timeout: 30000 });
+    let dims = null, dur = 0;
+    try {
+      const j = JSON.parse(probe.stdout);
+      const st = (j.streams || [])[0] || {};
+      dims = [st.width, st.height];
+      dur = Number(st.duration) || 0;
+    } catch {}
+    // luminance samples across the film — YAVG/YMIN/YMAX per analyzed frame (2 fps)
+    const qaLog = path.join(jobDir, "qa.log");
+    await sh("ffmpeg", ["-v", "error", "-i", file, "-vf",
+      "fps=2,signalstats,metadata=mode=print:file=" + qaLog, "-f", "null", "-"], { timeout: 90000 });
+    const yavg = [], ymax = [], ymin = [];
+    try {
+      const log = fs.readFileSync(qaLog, "utf8");
+      for (const m of log.matchAll(/YAVG=([\d.]+)/g)) yavg.push(Number(m[1]));
+      for (const m of log.matchAll(/YMAX=([\d.]+)/g)) ymax.push(Number(m[1]));
+      for (const m of log.matchAll(/YMIN=([\d.]+)/g)) ymin.push(Number(m[1]));
+    } catch {}
+    return { dims, dur, yavg, ymax, ymin };
+  }
+  function filmBroken(s) {
+    if (!s.dims || !s.dims[0]) return "no video stream";
+    if (!s.yavg.length) return "brightness unreadable";
+    const avg = s.yavg.reduce((a, b) => a + b, 0) / s.yavg.length;
+    const lo = Math.min(...s.yavg), hi = Math.max(...s.yavg);
+    if (avg < 18) return "film mostly black (avg YAVG " + avg.toFixed(1) + ")";
+    if (hi - lo < 5) return "film never changes (YAVG spread " + (hi - lo).toFixed(1) + ")";
+    // within-frame contrast: a painted scene always carries dark shapes on a
+    // light bg (or the reverse) — a bare gradient background does not. This
+    // catches blank films on BOTH dark and light styles (YAVG alone could not).
+    let maxSpread = 0;
+    for (let i = 0; i < s.ymax.length; i++) {
+      const sp = (s.ymax[i] || 0) - (s.ymin[i] || 0);
+      if (sp > maxSpread) maxSpread = sp;
+    }
+    if (maxSpread < 30) return "film has no readable content (max luma spread " + maxSpread.toFixed(0) + ")";
+    return "";
+  }
+  const st = await filmStats(finalPath);
+  const why = filmBroken(st);
+  if (why && Date.now() < DIE_AT - 4.5 * 60_000) {
+    setJob({ note: "QA: " + why + " — re-filming on the second brain…" });
+    const v1 = path.join(jobDir, "final_v1.mp4");
+    try {
+      fs.renameSync(finalPath, v1); // keep the first film until a better one exists
+      const alt = usedModel === "glm-4.6" ? "glm-4.5-flash" : "glm-4.6";
+      await writeStory(plan, alt);
+      const r2 = await sh("python3", [
+        path.join(SKILL, "scripts", "render.py"), jobDir,
+        "--height", "720", "--workers", "1", "--preset", "veryfast", "--crf", "22",
+        "--no-captions", "--no-normalize", "--out", "final.mp4",
+      ], { timeout: Math.max(60_000, DIE_AT - Date.now() - 30_000) });
+      const st2 = r2.err || !fs.existsSync(finalPath) ? null : await filmStats(finalPath);
+      if (!st2 || filmBroken(st2)) {
+        // the re-film broke or is still broken — the first film ships
+        if (fs.existsSync(v1) && !fs.existsSync(finalPath)) fs.renameSync(v1, finalPath);
+        else if (fs.existsSync(v1)) fs.unlinkSync(v1);
+      } else {
+        try { fs.unlinkSync(v1); } catch {}
+      }
+    } catch {
+      try { if (fs.existsSync(v1) && !fs.existsSync(finalPath)) fs.renameSync(v1, finalPath); } catch {}
+    }
   }
   clearTimeout(guard);
   setJob({ stage: "done", note: "", file: path.join(jobDir, "final.mp4"), style: styleId, seconds: D });

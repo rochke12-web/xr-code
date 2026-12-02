@@ -38,3 +38,14 @@ model DiscordConfig {
   value     String
   updatedAt DateTime @updatedAt
 }
+
+// Hosted engine credentials — the Z.ai API key entered once by the operator
+// ('zai' provider), read by /api/host and used by /api/host/chat.
+model HostConfig {
+  id        String   @id @default(cuid())
+  provider  String   @unique
+  apiKey    String
+  model     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}

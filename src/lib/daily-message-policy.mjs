@@ -27,6 +27,12 @@ export function evaluateDailyMessage({ now, usedDay, usedCount, dailyLimit, disa
  * Firestore instance, never the browser SDK. The caller must first verify the
  * Firebase ID token and supply its stable uid. Errors intentionally propagate so
  * the calling API can fail closed when Firestore is unavailable.
+ *
+ * @param {unknown} db authenticated Firebase Admin Firestore
+ * @param {string} uid verified Firebase uid
+ * @param {Date} [now] evaluation instant, defaults to now
+ * @param {string|null} [email] account email for the per-email policy override
+ * @returns {Promise<{allowed: boolean, reason?: string, day: string, count: number, limit: number}>}
  */
 export async function reserveDailyMessage(db, uid, now = new Date(), email = null) {
   if (typeof uid !== 'string' || !uid || uid.includes('/') || uid.length > 128) throw new TypeError('Invalid user id');

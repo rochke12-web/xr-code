@@ -36,7 +36,8 @@ export async function POST(req: Request) {
 
   let row: { apiKey: string; model: string } | null = null;
   try {
-    row = await db.hostConfig.findUnique({ where: { provider: "zai" } });
+    const found = await db.hostConfig.findUnique({ where: { provider: "zai" } });
+    row = found ? { apiKey: found.apiKey, model: found.model || "glm-4.6" } : null;
   } catch {
     row = null;
   }
