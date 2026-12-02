@@ -42,6 +42,12 @@
   }
 
   function askConnect() {
+    // standalone open (no gate parent) - the popup lives in the gate, say so
+    if (window.parent === window) {
+      var tag = document.getElementById('spaceTag');
+      if (tag) tag.textContent = 'Open XR-Code from its home page to connect Drive';
+      return;
+    }
     try { (window.parent || window).postMessage({ type: 'xr-drive-connect' }, window.location.origin); } catch (e) {}
   }
 
@@ -106,16 +112,22 @@
   };
 
   // produced-file urls stamped on message files persist on the next cloud sync
+  // (field names are the app's own - walk every array a message carries)
   function sweepChats(chats) {
     try {
       if (!Array.isArray(chats)) return;
       chats.forEach(function (c) {
-        if (!c || !Array.isArray(c.msgs)) return;
-        c.msgs.forEach(function (m) {
-          var files = m && (m.files || m.attachments);
-          if (!Array.isArray(files)) return;
-          files.forEach(function (f) {
-            if (f && f.__xrSpaceUrl && !f.u) { f.u = f.__xrSpaceUrl; delete f.__xrSpaceUrl; }
+        if (!c || typeof c !== 'object') return;
+        var msgs = c.messages || c.msgs;
+        if (!Array.isArray(msgs)) return;
+        msgs.forEach(function (m) {
+          if (!m || typeof m !== 'object') return;
+          Object.keys(m).forEach(function (k) {
+            var arr = m[k];
+            if (!Array.isArray(arr)) return;
+            arr.forEach(function (f) {
+              if (f && typeof f === 'object' && f.__xrSpaceUrl && !f.u) { f.u = f.__xrSpaceUrl; delete f.__xrSpaceUrl; }
+            });
           });
         });
       });
@@ -178,7 +190,7 @@
         o.headers = h;
       }
       var p = of.call(window, u, o);
-      if (url.indexOf('/api/chats') >= 0 && (o.method || 'GET').toUpperCase() === 'PUT') {
+      if (/\/api\/chats(\?|$)/.test(url) && (o.method || 'GET').toUpperCase() === 'PUT') {
         try {
           var body = typeof o.body === 'string' ? JSON.parse(o.body) : null;
           if (body && Array.isArray(body.chats)) {
@@ -190,7 +202,7 @@
           }
         } catch (e) {}
       }
-      if (url.indexOf('/api/chat') >= 0) {
+      if (/\/api\/chat(\?|$)/.test(url)) {
         p.then(function (r) { try { r.clone().json().then(offerAssets).catch(function () {}); } catch (e) {} }).catch(function () {});
       }
       return p;
