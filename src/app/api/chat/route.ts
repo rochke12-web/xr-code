@@ -11,7 +11,6 @@ import { produceAndroid } from "../../../lib/xrandroid";
 import { producePWA } from "../../../lib/xrpwa";
 import { firebaseDb, verifiedGoogleSession, firebaseConfigured } from "../../../lib/firebase-server";
 import { reserveDailyMessage } from "../../../lib/daily-message-policy.mjs";
-import { guestIdentity, reserveGuestMessage } from "../../../lib/guest-mode";
 import { XR_SECRETS } from "../../../lib/xrsecrets";
 import { startVideoGen } from "../../../lib/videogen";
 import { addUsage, overLimit, DAILY_TOKEN_LIMIT, estTokens, mediaOverLimit, addMedia } from "../../../lib/xrstore";
@@ -1561,73 +1560,33 @@ export async function POST(req: Request) {
     /* no / invalid body */
   }
   const user = await verifiedGoogleSession(req);
-  // guest mode — the maximum-limitation tier: no Google session still talks,
-  // but 50 messages/day per device (HWID) and video mode stays members-only.
-  // Same fail-closed Firestore quota store as the members path.
-  const guestVideoAsk =
-    typeof body?.mode === "string" && body.mode.trim().toLowerCase() === "video";
-  let guest: { gid: string; used: number; limit: number } | null = null;
-  let master = false; // owner — no daily caps
-  if (!user) {
-    if (guestVideoAsk) {
-      // video is members-only in guest mode — refuse BEFORE reserving a text
-      // from the device bucket (a rejected ask never eats the 50)
-      return NextResponse.json({
-        ok: false, limit: true, guest: true,
-        text: "Video mode needs a signed-in Google account — guests get 50 messages and 1 image a day. Sign in from the lock screen to unlock filming.",
-      }, { status: 403 });
-    }
+  // guest mode is GONE (user directive): every send needs a verified Google
+  // session. No session → 401 — the app reloads into the lock screen instead
+  // of silently degrading to a device-keyed guest tier (the old "logged in
+  // but shows guest mode" bug).
+  if (!user) return NextResponse.json({ ok: false, error: "auth" }, { status: 401 });
+  const master = (user.email || "").toLowerCase() === MASTER_EMAIL; // owner — no daily caps
+  // forwarded from the Vercel mirror lane — Vercel already gated quota; a
+  // second reserve here would double-count every member message
+  if (!req.headers.get("x-xr-via")) {
     try {
-      const id = guestIdentity(req);
-      if (req.headers.get("x-xr-via")) {
-        // forwarded from Vercel's mirror lane — Vercel reserved this device's
-        // message already; derive the uid only, never double-count
-        guest = { gid: id.gid, used: 0, limit: 0 };
-      } else {
-        const gq = await reserveGuestMessage(firebaseDb(), id.gid, new Date());
-        if (!gq.allowed) {
-          return NextResponse.json({
-            ok: false, error: gq.reason, guest: true, limit: true,
-            guest_usage: { used: gq.count, limit: gq.limit, day: gq.day },
-          }, { status: 429 });
-        }
-        guest = { gid: id.gid, used: gq.count, limit: gq.limit };
+      if (!master) {
+        const quota = await reserveDailyMessage(firebaseDb(), user.uid, new Date(), user.email);
+        if (!quota.allowed) return NextResponse.json({ ok: false, error: quota.reason }, { status: quota.reason === 'disabled' ? 403 : 429 });
       }
     } catch (e) {
-      // fail-open ONLY when Firebase isn't configured at all (local dev /
-      // missing env) — that used to 503 and read as "busy · retrying…".
-      // Real storage failures still fail closed.
+      // surface the REAL storage error in the server logs — a silent 503 here was
+      // indistinguishable from an engine outage ("busy · retrying…" forever).
+      // Missing Firebase config (local dev) fails OPEN instead of 503.
       if (!firebaseConfigured()) {
         console.warn("[chat] Firebase not configured — quota check skipped (fail-open)");
       } else {
-        console.error("[chat] guest quota reserve failed:", String((e as Error)?.message || e).slice(0, 300));
+        console.error("[chat] quota reserve failed:", String((e as Error)?.message || e).slice(0, 300));
         return NextResponse.json({ ok: false, error: "quota_unavailable" }, { status: 503 });
       }
     }
-  } else {
-    master = (user.email || "").toLowerCase() === MASTER_EMAIL;
-    // forwarded from the Vercel mirror lane — Vercel already gated quota; a
-    // second reserve here would double-count every member message
-    if (!req.headers.get("x-xr-via")) {
-      try {
-        if (!master) {
-          const quota = await reserveDailyMessage(firebaseDb(), user.uid, new Date(), user.email);
-          if (!quota.allowed) return NextResponse.json({ ok: false, error: quota.reason }, { status: quota.reason === 'disabled' ? 403 : 429 });
-        }
-      } catch (e) {
-        // surface the REAL storage error in the server logs — a silent 503 here was
-        // indistinguishable from an engine outage ("busy · retrying…" forever).
-        // Missing Firebase config (local dev) fails OPEN instead of 503.
-        if (!firebaseConfigured()) {
-          console.warn("[chat] Firebase not configured — quota check skipped (fail-open)");
-        } else {
-          console.error("[chat] quota reserve failed:", String((e as Error)?.message || e).slice(0, 300));
-          return NextResponse.json({ ok: false, error: "quota_unavailable" }, { status: 503 });
-        }
-      }
-    }
   }
-  const uid = guest ? guest.gid : (user?.uid || "");
+  const uid = user.uid || "";
   const KJOB = req.headers.get("x-koder-job") || ""; // background file-build call — its final reply lands in the job store
   const TALLY = { n: 0 }; // tokens spent by this request → swept into the id's daily bucket on exit
   REQ_END = Date.now() + 45_000; // always exit inside Vercel's 60s window — never a 502 from slow lanes
@@ -1645,7 +1604,7 @@ export async function POST(req: Request) {
       limit: true,
       engine: "xr-code",
       text:
-        "You've used up today's " + (guest ? "guest" : "account") + " token allowance — it resets at 00:00 UTC. " +
+        "You've used up today's account token allowance — it resets at 00:00 UTC. " +
         "Your chats are saved and safe; send your message again after the reset.",
     });
   // ---- $0 mirror lane: forward the whole chat to the sandbox (GLM free) ----
@@ -1743,7 +1702,6 @@ export async function POST(req: Request) {
     } catch {
       /* accounting never breaks a reply */
     }
-    if (guest) (o as { guest?: unknown }).guest = { used: guest.used, limit: guest.limit }; // remaining guest texts for the badge
     return NextResponse.json(o);
   };
   const raw = Array.isArray(body?.messages) ? (body!.messages as RawMsg[]) : null;

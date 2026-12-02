@@ -160,8 +160,8 @@ export async function addMedia(uid: string, kind: "videos" | "images", n = 1): P
 }
 
 // pre-flight quota probe; kind = 'video' | 'image'. NEVER throws.
-// `limit` overrides the tier default — guest mode paints 1/day per device
-// while members keep 10/day (see guest-mode.ts + the imagine route).
+// `limit` overrides the tier default — every painter is a signed-in member
+// keeping 10/day (see the imagine route).
 export async function mediaOverLimit(uid: string, kind: "video" | "image", limit?: number): Promise<{ over: boolean; used: number; limit: number; day: string }> {
   const m = await getMediaUsage(uid);
   if (kind === "video") return { over: m.videos >= DAILY_VIDEO_LIMIT, used: m.videos, limit: DAILY_VIDEO_LIMIT, day: m.day };

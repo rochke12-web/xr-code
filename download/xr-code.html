@@ -1470,69 +1470,35 @@ a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible{
 <div id="curEdge" aria-hidden="true"></div>
 
 <script>
-window.xrSessionExpired = function(){ window.parent.location.reload(); };
-/* ---------- guest mode plumbing — device HWID + tier state ----------
- * The lock screen (outside the iframe) posts 'xr-guest-mode' in; guests then
- * tag every engine call with a stable hardware id (x-xr-hwid) so the server
- * can hold the guest quotas (50 texts · 1 image per device per UTC day).
+window.xrSessionExpired = function(){
+  if(window.__xrLocked){ try{ window.parent.postMessage({ type: 'xr-open-signin' }, window.location.origin); }catch(e){} return; }
+  window.parent.location.reload();
+};
+/* ---------- session gate plumbing — guest mode is GONE ----------
+ * Every engine call needs a verified Google session — the server 401s
+ * anything else and the app reloads into the lock screen. Visitors who
+ * can't login browse the About page only: 'xr-visitor-mode' is written by
+ * the lock screen, and the srcdoc iframe shares its origin so it can be
+ * read at boot with no postMessage race (the live message stays for updates).
  */
-window.xrHWID = (function(){
-  try{
-    var k = 'xr-hwid', v = localStorage.getItem(k);
-    if(v && /^[A-Za-z0-9_-]{8,64}$/.test(v)) return v;
-    var seed = [navigator.userAgent, navigator.language, (navigator.languages || []).join(','), navigator.platform, String(navigator.hardwareConcurrency || ''), screen.width + 'x' + screen.height + 'x' + (screen.colorDepth || 24), (Intl.DateTimeFormat().resolvedOptions() || {}).timeZone || '', String(new Date().getTimezoneOffset())];
-    try{                                       // canvas pixel hash — the real silicon signature
-      var cv = document.createElement('canvas'); cv.width = 220; cv.height = 40;
-      var cx = cv.getContext('2d');
-      if(cx){
-        cx.textBaseline = 'top'; cx.font = "13px 'Arial'"; cx.fillStyle = '#f60'; cx.fillRect(0, 0, 90, 20);
-        cx.fillStyle = '#0af'; cx.fillText('XR-Code::hwid::v1', 4, 8);
-        cx.strokeStyle = 'rgba(0,120,255,.9)'; cx.beginPath(); cx.arc(60, 20, 14, 0, 6.3); cx.stroke();
-        seed.push(cv.toDataURL());
-      }
-    }catch(e){}
-    var s = seed.join('|'), h1 = 0x811c9dc5, h2 = 0x01000193;
-    for(var i = 0; i < s.length; i++){ h1 = ((h1 ^ s.charCodeAt(i)) >>> 0); h1 = ((h1 * 16777619) >>> 0); h2 = ((h2 + s.charCodeAt(i) * (i + 7)) >>> 0); }
-    v = (h1.toString(36) + h2.toString(36) + '00000000').replace(/[^a-z0-9]/gi, '').slice(0, 24);
-    try{ localStorage.setItem(k, v); }catch(e){}
-    return v;
-  }catch(e){ return 'anonfallback0xr'; }
-})();
-window.xrGuestHeaders = function(){ return { 'x-xr-hwid': window.xrHWID }; };
-// guest state: the lock screen writes sessionStorage 'xr-guest-mode' — the
-// srcdoc iframe shares its origin, so read it directly at boot (no race with
-// the parent's postMessage); the message listener stays for live updates
-window.__xrGuest = false;
-try{ window.__xrGuest = window.sessionStorage.getItem('xr-guest-mode') === '1'; }catch(e){}
+window.__xrLocked = false;
+try{ window.__xrLocked = window.sessionStorage.getItem('xr-visitor-mode') === '1'; }catch(e){}
 window.addEventListener('message', function(ev){
   if(ev.origin !== window.location.origin) return;
-  if(ev.data && ev.data.type === 'xr-guest-mode'){
-    // guest:false = the user signed in mid-session — drop the guest tier
-    // entirely: member ledger (100/day + video) applies from the next send,
-    // guest counters and warnings clear, the badge swaps to the member view
-    const goingGuest = !!ev.data.guest;
-    if(goingGuest || window.__xrGuest){
-      window.__xrGuest = goingGuest;
-      if(!goingGuest){
-        window.__xrGuestUsed = undefined; window.__xrGuestLimit = undefined; window.__xrLowWarned = false;
-        // guest mode was TEMPORARY: tag this device's pre-login chats so they
-        // stay local forever — the cloud store keys only member chats to the
-        // Gmail account (the upgrade must not leak guest chatter into it)
-        try{
-          (S.chats || []).forEach(c => { if(c) c.guest = true; });
-          localStorage.setItem(LSKEY, JSON.stringify(S));
-        }catch(e){}
-      }
-      if(window.renderAccounts) renderAccounts();
-      if(window.renderUserPill) (goingGuest ? window.renderUserPill() : window.refreshUserPill());
-    }
+  if(ev.data && ev.data.type === 'xr-signin-required'){
+    window.__xrLocked = !!ev.data.locked;
+    if(window.renderUserPill) window.renderUserPill();
   }
 });
-window.xrAccRow = function(){ const row = document.createElement('div'); row.textContent = window.__xrGuest ? 'Guest session — chats stay on this device' : 'Signed in with Google'; return row; };
+window.xrAccRow = function(){ const row = document.createElement('div'); row.textContent = 'Signed in with Google'; return row; };
+function visitorSigninPrompt(){
+  try{ toast('Sign in with Google to use XR Code AI'); }catch(e){}
+  try{ window.parent.postMessage({ type: 'xr-open-signin' }, window.location.origin); }catch(e){}
+}
 /* ---------- top-bar status pill — avatar + name + tier + today's usage ----------
- * One fetch (/api/me) answers it all, server-verified: guest → GUEST chip,
- * plain account → MEMBER, xrAdmins doc → ADMIN, the hardcoded master → MASTER.
- * Live counters ride the chat responses (d.usage tokens · d.guest messages).
+ * One fetch (/api/me) answers it all, server-verified: visitor (signed out) →
+ * VISITOR chip, plain account → MEMBER, xrAdmins doc → ADMIN, the hardcoded
+ * master → MASTER. Live counters ride the chat responses (d.usage tokens).
  */
 window.__xrMe = null;
 window.renderUserPill = function(){
@@ -1547,11 +1513,8 @@ window.renderUserPill = function(){
       use.textContent = u || ''; sep.hidden = !u;
       if(pill) pill.title = tip || n;
     };
-    if(window.__xrGuest){
-      show('G', 'Guest', 'Guest', 'up-role',
-        (typeof window.__xrGuestUsed === 'number' && window.__xrGuestLimit)
-          ? Math.min(window.__xrGuestUsed, window.__xrGuestLimit) + '/' + window.__xrGuestLimit : '50/day',
-        'Guest session — 50 messages a day on this device, chats stay local. Sign in for the full member tier.');
+    if(window.__xrLocked){
+      show('·', 'Visitor', 'Visitor', 'up-role', '', 'Browsing without an account — sign in to use the AI');
       return;
     }
     const me = window.__xrMe;
@@ -1566,17 +1529,43 @@ window.renderUserPill = function(){
   }catch(e){}
 };
 window.refreshUserPill = function(){
+  if(window.__xrLocked){ window.renderUserPill(); return; }
   fetch(API_BASE + '/api/me', { cache: 'no-store' })
     .then(r => r.json())
     .then(d => {
-      if(d && d.authenticated){ window.__xrMe = d; window.__xrGuest = false; }
-      else { window.__xrMe = null; window.__xrGuest = true; }
+      if(d && d.authenticated) window.__xrMe = d;
+      else window.__xrMe = null;
       window.renderUserPill();
     })
     .catch(() => { window.renderUserPill(); });
 };
-setTimeout(function(){ window.__xrGuest ? window.renderUserPill() : window.refreshUserPill(); }, 300);
-setTimeout(function(){ if(window.__xrCloudPull) window.__xrCloudPull(); }, 600);
+setTimeout(function(){ window.refreshUserPill(); }, 300);
+setTimeout(function(){ if(window.__xrCloudPull && !window.__xrLocked) window.__xrCloudPull(); }, 600);
+/* ---------- visitor mode — About-page browsing only ----------
+ * The lock screen sends visitors straight here: About view opens, the
+ * composers lock and a banner offers sign-in. Nothing else is reachable —
+ * the server 401s every engine call without a session anyway.
+ */
+if(window.__xrLocked) (function(){
+  try{
+    const bar = document.createElement('div');
+    bar.id = 'visitorBar';
+    bar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:9500;display:flex;align-items:center;justify-content:center;gap:12px;padding:9px 14px;background:#0a0a0a;color:#fafafa;border-bottom:1px solid rgba(255,255,255,.14);font:12.5px/1.4 Inter,system-ui,sans-serif;letter-spacing:.02em';
+    const msg = document.createElement('span');
+    msg.textContent = 'Visitor mode — browsing the About page only. Sign in to chat, paint and film.';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = 'Sign in';
+    btn.style.cssText = 'background:#fafafa;color:#050505;border:none;border-radius:10px;padding:7px 16px;font:600 12.5px Inter,system-ui,sans-serif;cursor:pointer';
+    btn.onclick = visitorSigninPrompt;
+    bar.append(msg, btn);
+    document.body.appendChild(bar);
+    const ta1 = document.getElementById('chatInput'), ta2 = document.getElementById('homeInput');
+    if(ta1){ ta1.disabled = true; ta1.placeholder = 'Sign in with Google to chat with XR Code'; }
+    if(ta2){ ta2.disabled = true; ta2.placeholder = 'Sign in with Google to start'; }
+    showView('about');
+  }catch(e){ /* visitor chrome never breaks the app */ }
+})();
 /* ===== SOURCE GUARD — blocks devtools shortcuts + view-source ===== */
 (function(){
   if (window.__xrGuard) return; window.__xrGuard = 1;
@@ -2471,6 +2460,7 @@ function needsSpace(a){                            // which attachments must lan
 }
 function sendMsg(text){
   text = (text || '').trim();
+  if(window.__xrLocked){ visitorSigninPrompt(); return; }   // visitor mode — sign in first
   const live = window.__takeAtts ? window.__takeAtts() : [];
   if(!text && !live.length) return;                // nothing to send — but a bare photo is fine
   const c = currentChat();
@@ -2582,13 +2572,12 @@ async function askBrain(c, text, atts){
     try{
       const res = await fetch(API_BASE + '/api/video', {
         method: 'POST',
-        headers: Object.assign({ 'Content-Type': 'application/json' }, window.xrGuestHeaders ? window.xrGuestHeaders() : {}),
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ prompt: text, mode: 'clip', duration: 5, withAudio: !!wantNarrate, narrate: !!wantNarrate, quality: 'speed', size: '1280x720', model: S.videoModel || 'auto' })
       });
       q = await res.json().catch(() => null);
       if(res.status === 401 && q && q.error === 'auth'){        // members gate bounced this film
         chip.textContent = 'Made by Yug Sunar'; pen.remove();
-        if(window.__xrGuest){ typeReply(c, splitFence("Video mode needs a signed-in Google account — guests get 50 messages and 1 image a day. Sign in from the lock screen to unlock filming."), null); return; }
         window.xrSessionExpired(); return;
       }
       if(q && q.limit){
@@ -2632,13 +2621,12 @@ async function askBrain(c, text, atts){
       try{
         const res = await fetch(API_BASE + '/api/imagine', {
           method: 'POST',
-          headers: Object.assign({ 'Content-Type': 'application/json' }, window.xrGuestHeaders ? window.xrGuestHeaders() : {}),
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ prompt: text, style: S.imgStyle || 'auto', size: S.imgSize || '1344x768', model: S.imgModel || 'auto', base: (c.lastEnhanced || '') })
         });
         d = await res.json().catch(() => null);
         if(res.status === 401 && d && d.error === 'auth'){      // members gate bounced this painting
           chip.textContent = 'Made by Yug Sunar'; pen.remove();
-          if(window.__xrGuest){ typeReply(c, splitFence("Sign in with Google to paint more — guests get 1 image a day. Your daily guest image resets at 00:00 UTC."), null); return; }
           window.xrSessionExpired(); return;
         }
         if(d && d.limit){                                        // 10/day cap hit — calm bubble
@@ -2691,7 +2679,7 @@ async function askBrain(c, text, atts){
   chip.textContent = 'thinking…';
   const call = () => fetch(API_BASE + '/api/chat', {
     method: 'POST',
-    headers: Object.assign({ 'Content-Type': 'application/json' }, window.xrGuestHeaders ? window.xrGuestHeaders() : {}),
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ messages: ctx, model: S.model || 'auto', mode: S.mode || 'koder' })   // engine + mode ride together
   });
   let d = null, failed = null, triedQuotaRetry = false;
@@ -2708,14 +2696,7 @@ async function askBrain(c, text, atts){
       d = await res.json().catch(() => null);
       if(res.status === 401 && d && d.error === 'auth'){        // members gate bounced this send
         chip.textContent = 'Made by Yug Sunar'; pen.remove();
-        if(window.__xrGuest){ typeReply(c, splitFence("Your guest session hit a sign-in wall — reload the page and continue as guest again."), null); return; }
         window.xrSessionExpired(); return;
-      }
-      if(d && d.guest && (window.__xrGuestUsed !== d.guest.used || window.__xrGuestLimit !== d.guest.limit)){
-        window.__xrGuest = true;                                // server-side guest ledger — feeds the badge
-        window.__xrGuestUsed = d.guest.used; window.__xrGuestLimit = d.guest.limit;
-        if(window.renderAccounts) renderAccounts();
-        if(window.renderUserPill) window.renderUserPill();
       }
       if(d && d.usage && window.__xrMe && window.__xrMe.usage){   // member token ledger — live on the pill
         window.__xrMe.usage.used = d.usage.used; window.__xrMe.usage.limit = d.usage.limit;
@@ -2724,11 +2705,6 @@ async function askBrain(c, text, atts){
       if(d && d.usage && d.usage.limit && d.usage.used / d.usage.limit >= 0.8 && !window.__xrLowWarned){
         window.__xrLowWarned = true;                            // token soft landing — ONE quiet heads-up per session
         toast('Daily allowance running low — ' + Math.max(1, Math.floor(100 - 100 * d.usage.used / d.usage.limit)) + '% left · resets 00:00 UTC');
-      }
-      if(d && d.error === 'guest_daily_limit'){                 // guest hardware bucket dry (50/day per device)
-        chip.textContent = 'daily limit'; pen.remove();
-        typeReply(c, splitFence("You've used all 50 guest messages for today on this device — the counter resets at 00:00 UTC. Sign in with Google for 100/day, or come back tomorrow."), null);
-        return;
       }
       if(d && d.error === 'daily_limit'){                       // per-account daily message cap (resets 00:00 UTC)
         chip.textContent = 'daily limit'; pen.remove();
@@ -2827,18 +2803,6 @@ function renderAccounts(){
   s.textContent = (window.__xrCloudOn ? 'Chats sync automatically to your Google account · ' : 'Chats save automatically on this device · ') + (NET.live ? 'Made by Yug Sunar' : 'offline');
   i.append(n, s);
   r.append(i); box.append(r);
-  if(window.__xrGuest){                              // guest tier badge with the live daily ledger
-    const g = document.createElement('div'); g.className = 'acc-row';
-    const gi = document.createElement('div'); gi.className = 'ai2';
-    const gn = document.createElement('div'); gn.className = 'an'; gn.textContent = 'Guest mode';
-    const gs = document.createElement('div'); gs.className = 'as';
-    const lim = window.__xrGuestLimit || 50;
-    gs.textContent = (typeof window.__xrGuestUsed === 'number'
-      ? Math.max(0, lim - window.__xrGuestUsed) + ' of ' + lim + ' messages left today · '
-      : lim + ' messages a day · ') + '1 image a day · resets 00:00 UTC';
-    gi.append(gn, gs);
-    g.append(gi); box.append(g);
-  }
   if(window.xrAccRow) box.append(window.xrAccRow());
 }
 function updateSyncUI(tok, lim){

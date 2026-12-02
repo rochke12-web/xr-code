@@ -4,12 +4,12 @@ import { currentAdmin } from '@/lib/admin';
 import { getUsage, DAILY_TOKEN_LIMIT } from '@/lib/xrstore';
 
 // GET /api/me — the one call the top-bar status pill needs: who is signed in,
-// which tier they hold (guest / member / admin / master) and today's usage.
+// which tier they hold (member / admin / master) and today's usage.
 // The tier is ALWAYS server-verified from the session cookie + the xrAdmins
 // registry — the UI never decides a role on its own.
 export async function GET(req: Request) {
   const user = await verifiedGoogleSession(req);
-  if (!user) return NextResponse.json({ authenticated: false, tier: 'guest' }, { headers: { 'Cache-Control': 'no-store' } });
+  if (!user) return NextResponse.json({ authenticated: false, tier: 'visitor' }, { headers: { 'Cache-Control': 'no-store' } });
   const a = await currentAdmin(req);
   const tier = a ? (a.role === 'master' ? 'master' : 'admin') : 'member';
   // token ledger for today (resets 00:00 UTC) — the pill's "n / limit" counter

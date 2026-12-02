@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { verifyRequest } from "../../../lib/request-auth";
 import { mediaOverLimit, addMedia, DAILY_IMAGE_LIMIT } from "../../../lib/xrstore";
-import { guestIdentity, GUEST_IMAGE_LIMIT } from "../../../lib/guest-mode";
 import { saveAsset } from "../../../lib/asset-store";
 import { orderLanes, recordLane } from "../../../lib/arena-lanes";
 import { createZai, zaiConfigState } from "../../../lib/zai-config";
@@ -483,43 +482,22 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   // Google session gate — verified account only. Fail closed.
-  // Arena-style access — free photo generation for ANY user: signed-in Google
-  // accounts get the 10/day tier; guests paint 1/day keyed to a device HWID
-  // (IP+UA hash fallback). Same Firestore quota store, different bucket.
+  // guest mode is GONE (user directive): no session → 401, the app reloads
+  // into the lock screen. Signed-in accounts paint the 10/day tier.
   const gv = await verifyRequest(req);
-  const anon = !gv.ok;
-  let uid: string;
-  let tierLimit = DAILY_IMAGE_LIMIT; // members paint 10/day
-  let isMaster = false; // the master account paints without a daily cap
-  if (!anon) {
-    uid = gv.uid || "";
-    if ((gv.email || "").toLowerCase() === "rochke12@gmail.com") isMaster = true;
-  } else {
-    uid = guestIdentity(req).gid;
-    tierLimit = GUEST_IMAGE_LIMIT; // user directive: 1 photo/day per HWID
-  }
+  if (!gv.ok) return NextResponse.json({ ok: false, error: "auth" }, { status: 401 });
+  const uid = gv.uid || "";
+  const tierLimit = DAILY_IMAGE_LIMIT; // members paint 10/day
+  const isMaster = (gv.email || "").toLowerCase() === "rochke12@gmail.com"; // the master paints without a daily cap
 
-  // ---- free-tier quota gate (10/day signed-in · 1/day guest HWID) ----
-  // When a bucket's limit is reached the painter AUTO-SWITCHES to the next
-  // tier instead of stopping: signed-in 10/day → guest 1/day → calm stop.
-  // The user just sees painting continue (with a one-line heads-up).
-  let tierSwitched = false;
-  let q = isMaster
+  // ---- free-tier quota gate (10/day per account) ----
+  const q = isMaster
     ? { over: false, used: 0, limit: 0, day: "" }
     : await mediaOverLimit(uid, "image", tierLimit);
-  if (q.over && !anon && !isMaster) {
-    // signed-in bucket dry — switch to the guest fingerprint bucket (1/day)
-    uid = guestIdentity(req).gid;
-    tierLimit = GUEST_IMAGE_LIMIT;
-    q = await mediaOverLimit(uid, "image", tierLimit);
-    tierSwitched = !q.over;
-  }
   if (q.over) {
     return NextResponse.json({
       ok: false,
-      error: tierSwitched || !anon
-        ? "You've used today's image allowance — 10 for your account plus the 1 free guest tier — it all resets at 00:00 UTC."
-        : "You've used today's 1 free guest image — sign in with Google for 10/day, or come back after 00:00 UTC.",
+      error: "You've used today's 10-image allowance — it resets at 00:00 UTC.",
       limit: true,
       usage: { used: q.used, limit: q.limit, day: q.day },
     }, { status: 429 });
@@ -549,7 +527,7 @@ export async function POST(req: Request) {
       ? body.model
       : undefined;
 
-  console.log("[imagine] job:", JSON.stringify({ prompt: prompt.slice(0, 80), style, size, pick: pick || "auto", tier: anon ? "guest" : "pro", refine: !!base }));
+  console.log("[imagine] job:", JSON.stringify({ prompt: prompt.slice(0, 80), style, size, pick: pick || "auto", tier: "pro", refine: !!base }));
   // intent brain: UI/logo requests get a DETERMINISTIC mockup prompt (subject
   // locked, mockup vocabulary); photo requests keep the LLM enhancer with a
   // clean-subject fallback so a raw imperative never reaches the painter
@@ -567,7 +545,7 @@ export async function POST(req: Request) {
     brain = enhanced ? `llm:${enhanced.model}` : "subject-fallback";
   }
   console.log("[imagine] brain:", brain, "→", paintPrompt.slice(0, 110));
-  const painted = await paint(paintPrompt, size, pick, !anon);
+  const painted = await paint(paintPrompt, size, pick, true);
 
   if (!painted) {
     console.error("[imagine] all painters failed after", Date.now() - t0, "ms");
@@ -588,7 +566,7 @@ export async function POST(req: Request) {
     brain,
     ms,
     engine: painted.model,
-    tier: anon ? "guest" : "pro", // signed-in Google accounts paint the pro queue
+    tier: "pro", // signed-in Google accounts paint the pro queue
     usage: { used: usage.images, limit: q.limit, day: usage.day },
   });
 }

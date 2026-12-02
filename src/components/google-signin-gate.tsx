@@ -17,39 +17,40 @@ function authClient() {
   return getAuth(app)
 }
 export default function GoogleSigninGate({ children }: { children: ReactNode }) {
-  const [status, setStatus] = useState<'checking' | 'signedOut' | 'ready'>('checking')
+  const [status, setStatus] = useState<'checking' | 'signedOut' | 'about' | 'ready'>('checking')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [email, setEmail] = useState('')
-  const guestKey = 'xr-guest-mode'
   useEffect(() => {
     let active = true
-    // guest choice persists for the tab session — reloads keep guest mode
-    try { if (sessionStorage.getItem(guestKey) === '1') { setStatus('ready'); announceGuest(); } } catch { /* private mode */ }
+    // visitor mode (About-page browsing without an account) persists for the
+    // tab session — reloads keep it until the user signs in
+    try { if (sessionStorage.getItem('xr-visitor-mode') === '1') { setStatus('about'); announceVisitor(); } } catch { /* private mode */ }
     fetch('/api/google-session', { cache: 'no-store' })
       .then(r => { if (!r.ok) throw new Error(); return r.json() })
       .then(data => {
         if (!active) return
         setEmail(data.email || '')
-        if (data.authenticated) { try { sessionStorage.removeItem(guestKey) } catch { /* private mode */ } ; setStatus('ready') }
-        else if (sessionStorage.getItem(guestKey) !== '1') setStatus('signedOut')
+        if (data.authenticated) { try { sessionStorage.removeItem('xr-visitor-mode') } catch { /* private mode */ } ; setStatus('ready') }
+        else if (sessionStorage.getItem('xr-visitor-mode') !== '1') setStatus('signedOut')
       })
       .catch(() => { if (active) { setError('Unable to check your session. Please try again.'); setStatus('signedOut') } })
     return () => { active = false }
   }, [])
-  function announceGuest() {
-    // tell the app iframe it runs in guest mode — it sends the device HWID
-    // with every request and swaps member-only UI for guest counters
+  function announceVisitor() {
+    // tell the app iframe it runs in visitor mode — About-page browsing only,
+    // every engine call needs a signed-in Google account
     let tries = 0
     const t = setInterval(() => {
       const frame = document.querySelector<HTMLIFrameElement>('iframe[title="XR-Code"]')
-      if (frame?.contentWindow) { frame.contentWindow.postMessage({ type: 'xr-guest-mode', guest: true }, window.location.origin) }
+      if (frame?.contentWindow) { frame.contentWindow.postMessage({ type: 'xr-signin-required', locked: true }, window.location.origin) }
       if (frame?.contentWindow || ++tries > 40) clearInterval(t)
     }, 250)
   }
-  function continueAsGuest() {
-    try { sessionStorage.setItem(guestKey, '1') } catch { /* private mode */ }
-    setStatus('ready'); announceGuest()
+  function openAbout() {
+    // guest mode is gone: someone who can't login gets the About page only
+    try { sessionStorage.setItem('xr-visitor-mode', '1') } catch { /* private mode */ }
+    setStatus('about'); announceVisitor()
   }
   async function login() {
     setBusy(true); setError('')
@@ -59,14 +60,11 @@ export default function GoogleSigninGate({ children }: { children: ReactNode }) 
       const idToken = await credential.user.getIdToken(true)
       const res = await fetch('/api/google-session', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken }) })
       if (!res.ok) throw new Error('Could not create a secure session')
-      try { sessionStorage.removeItem(guestKey) } catch { /* private mode */ }
-      // tell the app iframe the upgrade is live: guest → member tier (100/day
-      // + video unlocks) without a reload — the app flips its guest state and
-      // the badge swaps to the signed-in counters
-      const frame = document.querySelector<HTMLIFrameElement>('iframe[title="XR-Code"]')
-      if (frame?.contentWindow) { frame.contentWindow.postMessage({ type: 'xr-guest-mode', guest: false }, window.location.origin) }
+      const wasVisitor = (() => { try { return sessionStorage.getItem('xr-visitor-mode') === '1' } catch { return false } })()
+      try { sessionStorage.removeItem('xr-visitor-mode') } catch { /* private mode */ }
       setEmail(credential.user.email || '')
       setStatus('ready')
+      if (wasVisitor) window.location.reload() // clean boot so the app starts as a member
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Google sign-in failed. Please try again.')
     } finally { setBusy(false) }
@@ -89,6 +87,16 @@ export default function GoogleSigninGate({ children }: { children: ReactNode }) 
     window.addEventListener('message', handleSignOut)
     return () => window.removeEventListener('message', handleSignOut)
   }, [busy])
+  // visitor mode asks for the lock screen back — the payload posts this from
+  // the Sign in button in its banner (and on any engine 401 while browsing)
+  useEffect(() => {
+    function handleOpenSignin(event: MessageEvent) {
+      if (event.origin !== window.location.origin || event.data?.type !== 'xr-open-signin') return
+      setStatus(s => (s === 'ready' ? s : 'signedOut'))
+    }
+    window.addEventListener('message', handleOpenSignin)
+    return () => window.removeEventListener('message', handleOpenSignin)
+  }, [])
   // Google Drive bridge — the app asks (postMessage), the gate runs the scoped
   // popup (drive.file: XR-Code can only ever touch files IT created), captures
   // the access token and hands it back. Opt-in from Settings → Chat storage.
@@ -148,6 +156,11 @@ export default function GoogleSigninGate({ children }: { children: ReactNode }) 
       })
   }, [])
   if (status === 'ready') return <>{children}</>
+  if (status === 'about') {
+    // visitor mode — the app is browsable (About page) but locked down inside;
+    // the payload shows a sign-in banner and posts xr-open-signin to get back here
+    return <>{children}</>
+  }
   return <>
     <div aria-hidden="true" style={{pointerEvents:'none'}}>{children}</div>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&amp;family=Inter:wght@400;500;600;700&amp;display=swap" />
@@ -159,8 +172,8 @@ export default function GoogleSigninGate({ children }: { children: ReactNode }) 
       {error && <div className="ds-err" role="alert">{error}</div>}
       <div className="ds-steps"><span className="ds-step"><b>1</b> Sign in with Google</span><span className="ds-arrow">→</span><span className="ds-step"><b>2</b> Start creating</span></div>
       <button className="ds-btn" type="button" onClick={login} disabled={busy || status === 'checking'}><svg className="ic" viewBox="0 0 48 48" aria-hidden="true"><path fill="#4285F4" d="M43.6 24.5c0-1.4-.1-2.8-.4-4.1H24v7.7h11c-.5 2.5-1.9 4.6-4 6v5h6.6c3.9-3.6 6-8.8 6-14.6z"/><path fill="#34A853" d="M24 44c5.5 0 10.1-1.8 13.6-4.9l-6.6-5c-1.8 1.2-4.2 1.9-7 1.9-5.3 0-9.8-3.6-11.4-8.4H5.8v5.2C9.2 39.5 16.1 44 24 44z"/><path fill="#FBBC05" d="M12.6 27.6a12.1 12.1 0 010-7.2v-5.2H5.8a20 20 0 000 17.6z"/><path fill="#EA4335" d="M24 12c3 0 5.7 1 7.8 3l5.9-5.9A20 20 0 005.8 15.2l6.8 5.2C14.2 15.6 18.7 12 24 12z"/></svg>{status === 'checking' ? 'Checking session…' : busy ? 'Opening Google…' : 'Login with Google'}</button>
-      <button className="ds-guest" type="button" onClick={continueAsGuest} disabled={busy || status === 'checking'}>Continue as guest</button>
-      <p className="ds-guest-note">Guest mode — the maximum-limitation tier: 50 messages a day and 1 image a day on this device. Video mode needs an account.</p>
+      <button className="ds-guest" type="button" onClick={openAbout} disabled={busy || status === 'checking'}>About XR-Code</button>
+      <p className="ds-guest-note">Just browsing? Open the About page without an account — chatting, painting and filming need a Google sign-in.</p>
       <p className="ds-fine">Sign in securely with Google — this app never sees your password.</p>
     </div></div>
   </>
