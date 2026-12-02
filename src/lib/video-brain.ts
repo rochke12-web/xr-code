@@ -17,8 +17,9 @@ import { saveAssetBytes } from "./asset-store";
 const ROOT = process.cwd();
 const SB_DIR = path.join(ROOT, "db", "videojobs");
 // the mirror's public base — asset URLs must be ABSOLUTE so a Vercel-served
-// client streams the film straight from the sandbox mirror
-const MIRROR_BASE = process.env.VIDEO_MIRROR || "https://preview-chat-caecb24c-b927-48e1-93b7-2fa2e52b34a9.space-z.ai";
+// client streams the film straight from the sandbox mirror. Exported: the
+// chat route's video action forwards Vercel-originated films here too.
+export const MIRROR_BASE = process.env.VIDEO_MIRROR || "https://preview-chat-caecb24c-b927-48e1-93b7-2fa2e52b34a9.space-z.ai";
 const ACTIVE_STAGES = new Set(["queued", "story", "bg", "render"]);
 const STALE_MS = 12 * 60_000; // a wedged job must not block the studio forever
 

@@ -13,6 +13,33 @@ import { firebaseDb, verifiedGoogleSession, firebaseConfigured } from "../../../
 import { reserveDailyMessage } from "../../../lib/daily-message-policy.mjs";
 import { XR_SECRETS } from "../../../lib/xrsecrets";
 import { startVideoGen } from "../../../lib/videogen";
+import { storyBrainStart, MIRROR_BASE } from "../../../lib/video-brain";
+
+// the story-brain lane — the bhul-bill pipeline films first (plan → write →
+// render → QA): a real multi-scene film from the prompt, $0. On the mirror it
+// starts locally; on Vercel the film forwards to the mirror box (the z.ai
+// gateway is a network wall from Vercel egress). Returns the sb-* ticket or ""
+// — callers fall back to the gateway ladder on "".
+async function startStoryFilm(prompt: string, req: Request): Promise<string> {
+  if (!ON_VERCEL) return storyBrainStart(prompt, { aspect: "16:9", duration: 24 }) || "";
+  try {
+    const fwd = await fetch(MIRROR_BASE + "/api/video", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-xr-via": "mirror-forward",
+        cookie: req.headers.get("cookie") || "",
+        ...Object.fromEntries([...req.headers].filter(([k]) => k.startsWith("x-") && k !== "x-xr-via")),
+      },
+      body: JSON.stringify({ prompt: prompt.slice(0, 2000), duration: 24, size: "1280x720" }),
+      signal: AbortSignal.timeout(50000),
+    }).catch(() => null);
+    const j = fwd ? (await fwd.json().catch(() => null)) as Record<string, unknown> | null : null;
+    return j?.ok && typeof j.jobId === "string" ? j.jobId : "";
+  } catch {
+    return ""; // mirror down — the gateway lane answers
+  }
+}
 import { addUsage, overLimit, DAILY_TOKEN_LIMIT, estTokens, mediaOverLimit, addMedia } from "../../../lib/xrstore";
 import { loadByok, byokChat } from "../../../lib/xrkeys";
 import { MASTER_EMAIL } from "../../../lib/admin";
@@ -54,9 +81,7 @@ let LONG_LANE_CAP = 25_000;
 let FILE_MODE = false;
 const pastDeadline = () => REQ_END > 0 && Date.now() > REQ_END;
 const leftMs = () => Math.max(0, REQ_END - Date.now());
-// $0 brain lane — the 24/7 sandbox mirror reaches the z.ai gateway (GLM free),
-// which Vercel egress cannot; Vercel forwards the whole chat there.
-const MIRROR_BASE = process.env.VIDEO_MIRROR || "https://preview-chat-caecb24c-b927-48e1-93b7-2fa2e52b34a9.space-z.ai";
+// MIRROR_BASE comes from lib/video-brain (same value, one source)
 type ZAIClient = Awaited<ReturnType<typeof ZAI.create>>;
 async function getZAI(): Promise<ZAIClient | null> {
   if (ZAI_DEAD) return null;
@@ -1034,10 +1059,12 @@ const PRIME_FLASH = "prime-v1-flash"; // fast lane
 const PRIME_VISION = "prime-vision"; // vision-tuned
 // "prime-v1-vision" is the vision engine's OLD id — kept as an alias so stale
 // cached clients with it saved as their engine keep answering (it resolves on
-// the gateway) instead of silently dropping to Auto.
-const PRIME_MODELS = new Set([PRIME_FLAG, PRIME_FLASH, PRIME_VISION, "prime-v1-vision"]);
+// the gateway) instead of silently dropping to Auto. "prime-nolimit" is the
+// owner's uncapped lane (probe 2026-12-02: upstream 502 until the gateway's
+// Ollama pulls the model — fail-open, the chain answers when it's up).
+const PRIME_MODELS = new Set([PRIME_FLAG, PRIME_FLASH, PRIME_VISION, "prime-v1-vision", "prime-nolimit"]);
 
-const KNOWN_MODELS = new Set([PRIMARY, GLM_FIRST, KIMI_K2, "glm-4.6", PRIME_FLAG, PRIME_FLASH, PRIME_VISION, "prime-v1-vision"]);
+const KNOWN_MODELS = new Set([PRIMARY, GLM_FIRST, KIMI_K2, "glm-4.6", PRIME_FLAG, PRIME_FLASH, PRIME_VISION, "prime-v1-vision", "prime-nolimit"]);
 
 // ---- Studio text ladder (gen.pollinations.ai) — the arena ranking ----
 // The ONLY text gateway reachable from Vercel: the z.ai gateway and the prime
@@ -1499,9 +1526,65 @@ function imagesOf(content: unknown): { mt: string; b64: string }[] {
 }
 
 // describe the images with a vision model; returns one 'Image N: …' line each
+// the vision preprocessor's Prime lane — prime-vision on the Anthropic
+// transport with real base64 image blocks. The gateway verified live
+// (2026-12-02): /v1/messages + Bearer, images understood, ~400ms. Null on any
+// failure — the OR / ZAI vision lanes take over and sight never goes blind.
+async function primeVision(imgs: { mt: string; b64: string }[]): Promise<string | null> {
+  if (!PRIME_BASE || !PRIME_KEY) return null;
+  try {
+    const content: (
+      | { type: "text"; text: string }
+      | { type: "image"; source: { type: "base64"; media_type: string; data: string } }
+    )[] = [
+      {
+        type: "text",
+        text:
+          "You are the vision preprocessor of a chat app. For EACH attached image, in order, " +
+          "write exactly one line: 'Image N: <description>'. Describe concretely what is shown " +
+          "(objects, colors, scene, layout) and transcribe ALL visible text verbatim. " +
+          "No preamble, no extra lines.",
+      },
+    ];
+    for (const im of imgs) {
+      content.push({ type: "image", source: { type: "base64", media_type: im.mt, data: im.b64 } });
+    }
+    const res = (await Promise.race([
+      fetch(PRIME_BASE + "/v1/messages", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${PRIME_KEY}` },
+        body: JSON.stringify({
+          model: "prime-vision",
+          max_tokens: 2048,
+          system:
+            "You are the vision preprocessor of the XR-Code app. Describe images concretely and transcribe visible text verbatim. You never mention models, providers or infrastructure.",
+          messages: [{ role: "user", content }],
+        }),
+        signal: AbortSignal.timeout(20000),
+      }),
+      new Promise<null>(r => setTimeout(() => r(null), 22000)),
+    ])) as Response | null;
+    if (!res || !res.ok) return null;
+    const d = (await res.json()) as { content?: { type?: string; text?: string }[] };
+    const text = (Array.isArray(d?.content) ? d.content : [])
+      .filter(p => p?.type === "text")
+      .map(p => String(p.text || ""))
+      .join("")
+      .trim();
+    return text.length > 3 ? text : null;
+  } catch {
+    return null; // gateway down — the other vision lanes answer
+  }
+}
+
 async function describeImages(imgs: { mt: string; b64: string }[]): Promise<string> {
   if (!imgs.length) return "";
   try {
+    // the owner's Prime gateway first — prime-vision is a real multimodal brain
+    // on the Anthropic transport (probe 2026-12-02: 200 in ~400ms, read a PNG's
+    // dominant color correctly). Any failure → the OR vision lane, then ZAI GLM.
+    const pv = await primeVision(imgs);
+    if (pv) return pv;
     // OpenRouter vision lane first (keyed): any multimodal catalog model on
     // the one endpoint — same "every field rides OpenRouter" rule as the text
     // lanes. Keyless → skips in ms and the GLM preprocessor answers below.
@@ -1989,9 +2072,21 @@ export async function POST(req: Request) {
         });
         continue;
       }
-      // video — start the render task only, ship the job ticket; the clip
-      // lands in the chat when /api/video-status sees SUCCESS
+      // video — the story-brain lane films first (a real multi-scene film via
+      // the bhul-bill pipeline, see startStoryFilm); the gateway ladder (5s
+      // clips) catches a busy studio.
       if (a.action === "video") {
+        const sbTid = await startStoryFilm(a.prompt, req);
+        if (sbTid) {
+          return done({
+            ok: true,
+            text: "On it — I'm storyboarding and filming that now. It usually takes 2-4 minutes; the film drops right here the moment it's ready.",
+            engine: "xr-code",
+            mode,
+            trace,
+            videoJob: { tid: sbTid },
+          });
+        }
         const v = await startVideoGen(a.prompt, a.with_audio === true, a.model, uid, master);
         if (v?.limit) return done({ ok: true, limit: true, text: v.limit, mode, trace });
         if (v?.tid) return done({
@@ -2133,7 +2228,10 @@ export async function POST(req: Request) {
     /* vault read failed — hosted chain answers */
   }
   if (byok) {
-    const r = await byokChat(byok, sys, chatText);
+    // the user's own key rides THEIR timeout: file-build directives are big
+    // JSON objects (the old 25s abort killed every heavy ask mid-generation —
+    // the #1 reason BYOK "did nothing"), chat answers stay snappy
+    const r = await byokChat(byok, sys, chatText, FILE_MODE ? 150000 : 45000);
     if (r) {
       actText = r;
       engineUsed = "byok-" + byok.provider;
@@ -2196,8 +2294,17 @@ export async function POST(req: Request) {
     return done({ ok: true, text: outageReply(mode), engine: "xr-code", mode, vision: visionBlock || undefined });
   }
 
-  // video — start the render task only; the client polls /api/video-status
+  // video — the story-brain lane films first (a real multi-scene film via the
+  // bhul-bill pipeline, see startStoryFilm); the client polls /api/video-status
   if (act.action === "video") {
+    const sbTid = await startStoryFilm(act.prompt, req);
+    if (sbTid) return done({
+      ok: true,
+      text: "On it — I'm storyboarding and filming that now. It usually takes 2-4 minutes; the film drops right here the moment it's ready.",
+      engine: engineUsed || "xr-code",
+      mode,
+      videoJob: { tid: sbTid },
+    });
     const v = await startVideoGen(act.prompt, act.with_audio === true, act.model, uid, master);
     if (v?.limit) return done({ ok: true, limit: true, text: v.limit, mode });
     if (v?.tid) return done({

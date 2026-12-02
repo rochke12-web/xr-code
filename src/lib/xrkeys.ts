@@ -102,7 +102,10 @@ export async function loadByok(uid: string): Promise<ByokLane | null> {
 // one OpenAI-compatible chat call on the user's key; null on any failure —
 // the hosted chain takes over and the chat never goes dark. The raw key is
 // used only inside this request scope: never logged, never echoed back.
-export async function byokChat(lane: ByokLane, sys: string, messages: { role: string; content: string }[], timeoutMs = 25000): Promise<string | null> {
+// max_tokens is set explicitly (provider defaults are often 4k and would
+// truncate the file-build JSON directives mid-object) and the caller picks
+// the window: file-build jobs get minutes, chat answers stay snappy.
+export async function byokChat(lane: ByokLane, sys: string, messages: { role: string; content: string }[], timeoutMs = 45000): Promise<string | null> {
   try {
     const ctl = new AbortController();
     const t = setTimeout(() => ctl.abort(), timeoutMs);
@@ -113,6 +116,7 @@ export async function byokChat(lane: ByokLane, sys: string, messages: { role: st
       body: JSON.stringify({
         model: lane.model,
         messages: [{ role: "system", content: sys }, ...messages],
+        max_tokens: 16384,
       }),
     });
     clearTimeout(t);
