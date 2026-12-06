@@ -140,9 +140,12 @@ export default function GoogleSigninGate({ children }: { children: ReactNode }) 
     return () => window.removeEventListener('message', handleDrive)
   }, [])
   // redirect-return: Google bounced back after a popup-blocked fallback —
-  // harvest the Drive token and hand it to the app frame
+  // harvest the Drive token and hand it to the app frame. A host without the
+  // Firebase web env must degrade to plain signed-out, never unmount the app.
   useEffect(() => {
-    getRedirectResult(authClient())
+    let auth
+    try { auth = authClient() } catch { return }
+    getRedirectResult(auth)
       .then((cred) => {
         if (!cred || sessionStorage.getItem('xr-drive-pending') !== '1') return
         const token = GoogleAuthProvider.credentialFromResult(cred)?.accessToken || null

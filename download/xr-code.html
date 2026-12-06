@@ -501,14 +501,17 @@ html:not(.anim-off) .msg{animation-timing-function:cubic-bezier(.22,1,.36,1)}
 .sr-item .st{display:block;font-size:12.5px;font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sr-item .sx{display:block;font-size:10.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px;font-family:var(--font-mono)}
 .sr-empty{padding:14px;font-size:12px;color:var(--muted);text-align:center}
-.chat-list{display:flex;flex-direction:column;gap:2px;padding:0 12px 6px;max-height:34vh;overflow-y:auto;flex:none}
+.chat-list{display:flex;flex-direction:column;gap:1px;padding:0 12px 8px;flex:1 1 auto;min-height:96px;overflow-y:auto}
 .chat-list:empty{display:none}
 .cl-empty{padding:8px 12px;font-size:11.5px;color:var(--muted);line-height:1.6}
+.cl-h{flex:none;padding:10px 11px 3px;font-size:9.5px;letter-spacing:.22em;text-transform:uppercase;color:var(--muted);font-weight:600;user-select:none}
+.cl-h:first-child{padding-top:2px}
 .cl-item{
   display:flex;align-items:center;gap:9px;width:100%;text-align:left;padding:8px 11px;border-radius:10px;
   transition:background .18s,transform .2s;position:relative;
 }
 .cl-item:hover{background:var(--panel-2);transform:translateX(3px)}
+.cl-item.rename,.cl-item.rename:hover{transform:none;background:var(--panel-2)}
 .cl-item::before{
   content:"";position:absolute;left:-3px;top:50%;height:0;width:2px;border-radius:2px;
   background:var(--accent);transform:translateY(-50%);
@@ -520,10 +523,19 @@ html:not(.anim-off) .msg{animation-timing-function:cubic-bezier(.22,1,.36,1)}
 .cl-item > .ic{opacity:.55;flex:none}
 .cl-t{flex:1;font-size:12.5px;font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .cl-a{font-size:10px;color:var(--muted);font-family:var(--font-mono);flex:none;transition:opacity .2s}
-.cl-x{display:none;flex:none;color:var(--muted);border-radius:7px;padding:3px;transition:color .15s,background .15s,transform .2s}
+.cl-b,.cl-x{display:none;flex:none;color:var(--muted);border-radius:7px;padding:3px;transition:color .15s,background .15s,transform .2s}
+.cl-b:hover{color:var(--text);background:var(--panel-3);transform:scale(1.12)}
 .cl-x:hover{color:var(--danger);background:var(--panel-3);transform:scale(1.12)}
-.cl-item:hover .cl-x{display:inline-flex}
+.cl-item:hover .cl-b,.cl-item:hover .cl-x{display:inline-flex}
 .cl-item:hover .cl-a{display:none}
+.cl-item.pinned .cl-p{display:inline-flex;color:var(--accent)}
+.cl-item.pinned .cl-p:hover{color:var(--accent);background:var(--panel-3)}
+.cl-rename{flex:1;min-width:0;background:var(--bg2);border:1px solid var(--accent-2);border-radius:8px;padding:4px 9px;font-size:12px;font-weight:600;color:var(--text);outline:none;box-shadow:0 0 0 3px var(--line-soft);font-family:inherit}
+.chats-head{display:flex;align-items:center;justify-content:space-between;padding-right:14px}
+.chats-new{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:7px;color:var(--muted);transition:color .15s,background .15s,transform .2s}
+.chats-new:hover{color:var(--text);background:var(--panel-3);transform:scale(1.1)}
+.chats-new:active{transform:scale(.9)}
+.chats-new .ic{width:13px;height:13px}
 
 /* ---------- model picker ---------- */
 .mwrap{position:relative;flex:none}
@@ -1450,7 +1462,7 @@ a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible{
       <!-- No Library tab, as requested -->
     </nav>
 
-    <div class="side-head chats-head">Chats</div>
+    <div class="side-head chats-head"><span>Chats</span><button id="btnNewChat" type="button" class="chats-new" title="New chat"><svg class="ic"><use href="#i-plus"/></svg></button></div>
     <div class="chat-list" id="chatList"></div>
 
     <div class="chat-search" id="chatSearchWrap">
@@ -1593,7 +1605,7 @@ if(window.__xrLocked) (function(){
     im.src = ASSETS[im.dataset.asset] || '';
     im.decoding = 'async';
   });
-  document.body.insertAdjacentHTML('afterbegin', '<svg width="0" height="0" style="position:absolute" aria-hidden="true">\n  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></symbol>\n  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></symbol>\n  <symbol id="i-plus" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></symbol>\n  <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/></symbol>\n  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></symbol>\n  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></symbol>\n  <symbol id="i-key" viewBox="0 0 24 24"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></symbol>\n  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></symbol>\n  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></symbol>\n  <symbol id="i-trash" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></symbol>\n  <symbol id="i-down" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></symbol>\n  <symbol id="i-chevd" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></symbol>\n  <symbol id="i-sync" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></symbol>\n  <symbol id="i-clip" viewBox="0 0 24 24"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></symbol>\n  <symbol id="i-file" viewBox="0 0 24 24"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="13 2 13 9 20 9"/></symbol>\n  <symbol id="i-qna" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></symbol>\n  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></symbol>\n  <symbol id="i-img" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></symbol><symbol id="i-video" viewBox="0 0 24 24"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></symbol>\n  <symbol id="i-bug" viewBox="0 0 24 24"><path d="m8 2 1.88 1.88"/><path d="M14.12 3.88 16 2"/><path d="M9 7.13v-1a3.003 3.003 0 1 1 6 0v1"/><path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6z"/><path d="M12 20v-9"/><path d="M6.53 9C4.6 8.8 3 7.1 3 5"/><path d="M6 13H2"/><path d="M3 21c0-2.1 1.7-3.9 3.8-4"/><path d="M20.97 5c0 2.1-1.6 3.8-3.5 4"/><path d="M22 13h-4"/><path d="M17.2 17c2.1.1 3.8 1.9 3.8 4"/></symbol>\n  <symbol id="i-book" viewBox="0 0 24 24"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></symbol>\n  <symbol id="i-chev" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></symbol><symbol id="i-send" viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></symbol>\n  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></symbol>\n  <symbol id="i-play" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></symbol>\n  \n</svg>');
+  document.body.insertAdjacentHTML('afterbegin', '<svg width="0" height="0" style="position:absolute" aria-hidden="true">\n  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></symbol>\n  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></symbol>\n  <symbol id="i-plus" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></symbol>\n  <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/></symbol>\n  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></symbol>\n  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></symbol>\n  <symbol id="i-key" viewBox="0 0 24 24"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></symbol>\n  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></symbol>\n  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></symbol>\n  <symbol id="i-trash" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></symbol>\n  <symbol id="i-down" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></symbol>\n  <symbol id="i-chevd" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></symbol>\n  <symbol id="i-sync" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></symbol>\n  <symbol id="i-clip" viewBox="0 0 24 24"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></symbol>\n  <symbol id="i-file" viewBox="0 0 24 24"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="13 2 13 9 20 9"/></symbol>\n  <symbol id="i-qna" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></symbol>\n  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></symbol>\n  <symbol id="i-img" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></symbol><symbol id="i-video" viewBox="0 0 24 24"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></symbol>\n  <symbol id="i-bug" viewBox="0 0 24 24"><path d="m8 2 1.88 1.88"/><path d="M14.12 3.88 16 2"/><path d="M9 7.13v-1a3.003 3.003 0 1 1 6 0v1"/><path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6z"/><path d="M12 20v-9"/><path d="M6.53 9C4.6 8.8 3 7.1 3 5"/><path d="M6 13H2"/><path d="M3 21c0-2.1 1.7-3.9 3.8-4"/><path d="M20.97 5c0 2.1-1.6 3.8-3.5 4"/><path d="M22 13h-4"/><path d="M17.2 17c2.1.1 3.8 1.9 3.8 4"/></symbol>\n  <symbol id="i-book" viewBox="0 0 24 24"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></symbol>\n  <symbol id="i-chev" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></symbol><symbol id="i-send" viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></symbol>\n  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></symbol>\n  <symbol id="i-play" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></symbol>\n  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1z"/></symbol>\n  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></symbol>\n  \n</svg>');
   document.querySelectorAll('i[data-ic]').forEach(function(el){
     el.outerHTML = '<svg class="' + el.className + '"><use href="#' + el.dataset.ic + '"/></svg>';
   });
@@ -1644,7 +1656,7 @@ let S = load() || defaults();
   delete S.api;
   try{ localStorage.setItem(LSKEY, JSON.stringify(S)); }catch(e){}  // persist repairs immediately
 })();
-function save(){ try{ localStorage.setItem(LSKEY, JSON.stringify(S)); }catch(e){} try{ updateSyncUI(); renderStatus(); renderChatList(); renderModel(); if(window.__xrCloudSchedule) window.__xrCloudSchedule(); }catch(e){} }
+function save(){ try{ S.chats = (S.chats || []).filter(c => c && ((c.messages || []).length || c.id === S.active)); }catch(e){} try{ localStorage.setItem(LSKEY, JSON.stringify(S)); }catch(e){} try{ updateSyncUI(); renderStatus(); renderChatList(); renderModel(); if(window.__xrCloudSchedule) window.__xrCloudSchedule(); }catch(e){} }
 let saveT = null;
 function saveSoon(){                            // UI-preference flips (mode / engine): persist in a beat —
   if(saveT) clearTimeout(saveT);                // save() stringifies every chat + attachment in one
@@ -1692,7 +1704,7 @@ function load(){ try{ const v = JSON.parse(localStorage.getItem(LSKEY)); return 
       const r = await fetch(API_BASE + '/api/chats', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chats: S.chats.filter(c => !(c && c.guest)) })  // guest-tagged chats never sync — temporary by design
+        body: JSON.stringify({ chats: S.chats.filter(c => c && !c.guest && (c.messages || []).length) })  // guest-tagged + still-empty chats never sync
       });
       if(r.ok) updateSyncUI();
     }catch(e){}
@@ -2020,37 +2032,102 @@ function currentChat(){
   return c;
 }
 
-/* ---------- sidebar chat list (every sent chat lands under Search) ---------- */
+/* ---------- sidebar chat list — chat.z.ai-style history ----------
+ * Every chat lands here, grouped like the big chat apps: Pinned on top, then
+ * Today / Yesterday / Previous 7 Days / Previous 30 Days, older chats under
+ * their month. Hover a row for pin / rename / delete; a still-empty new chat
+ * never lingers in the list or the cloud. Titles + pins ride the same cloud
+ * sync as the messages — they follow the Google account everywhere. */
+function chatGroupName(c){
+  if(c.pin) return 'Pinned';
+  const t = new Date(c.ts || 0), n = new Date();
+  const day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const d = Math.floor((day(n) - day(t)) / 864e5);
+  if(!(d >= 0) || d === 0) return 'Today';
+  if(d === 1) return 'Yesterday';
+  if(d < 7) return 'Previous 7 Days';
+  if(d < 30) return 'Previous 30 Days';
+  const m = ['January','February','March','April','May','June','July','August','September','October','November','December'][t.getMonth()];
+  return t.getFullYear() === n.getFullYear() ? m : m + ' ' + t.getFullYear();
+}
 function renderChatList(){
   const box = $('#chatList'); if(!box) return;
   box.innerHTML = '';
-  const chats = [...S.chats].sort((a,b) => b.ts - a.ts).slice(0, 40);
+  const chats = [...(S.chats || [])]
+    .filter(c => c && ((c.messages || []).length || c.id === S.active))
+    .sort((a,b) => (b.pin ? 1 : 0) - (a.pin ? 1 : 0) || (b.ts || 0) - (a.ts || 0));
   if(!chats.length){
     const d = document.createElement('div'); d.className = 'cl-empty';
     d.textContent = 'No chats yet — send a message and it lands here.';
     box.append(d); return;
   }
+  let lastGroup = null;
   chats.forEach(c => {
+    const g = chatGroupName(c);
+    if(g !== lastGroup){
+      lastGroup = g;
+      const h = document.createElement('div'); h.className = 'cl-h'; h.textContent = g;
+      box.append(h);
+    }
     const b = document.createElement('button'); b.type = 'button';
-    b.className = 'cl-item' + (curView === 'chat' && !$('#chatSearchWrap').classList.contains('open') && c.id === S.active ? ' current' : '');
+    b.className = 'cl-item' + (c.pin ? ' pinned' : '') + (curView === 'chat' && !$('#chatSearchWrap').classList.contains('open') && c.id === S.active ? ' current' : '');
     b.innerHTML = '<svg class="ic"><use href="#i-qna"/></svg>';
     const tx = document.createElement('span'); tx.className = 'cl-t'; tx.textContent = c.title || 'New chat';
     const ag = document.createElement('span'); ag.className = 'cl-a'; ag.textContent = ago(c.ts);
+    const pin = document.createElement('button'); pin.type = 'button'; pin.className = 'cl-b cl-p'; pin.title = c.pin ? 'Unpin chat' : 'Pin chat';
+    pin.innerHTML = '<svg class="ic"><use href="#i-pin"/></svg>';
+    const ren = document.createElement('button'); ren.type = 'button'; ren.className = 'cl-b'; ren.title = 'Rename chat';
+    ren.innerHTML = '<svg class="ic"><use href="#i-edit"/></svg>';
     const del = document.createElement('button'); del.type = 'button'; del.className = 'cl-x'; del.title = 'Delete chat';
     del.innerHTML = '<svg class="ic"><use href="#i-trash"/></svg>';
-    b.append(tx, ag, del);
-    b.onclick = () => { S.active = c.id; save(); showView('chat'); };
+    b.append(tx, ag, pin, ren, del);
+    b.onclick = () => { if(b.querySelector('.cl-rename')) return; S.active = c.id; save(); showView('chat'); };
+    pin.onclick = (e) => { e.stopPropagation(); c.pin = !c.pin; save(); renderChatList(); toast(c.pin ? 'Chat pinned' : 'Chat unpinned'); };
+    ren.onclick = (e) => { e.stopPropagation(); startChatRename(c, b); };
     del.onclick = (e) => {
       e.stopPropagation();
       S.chats = S.chats.filter(x => x.id !== c.id);
       if(S.active === c.id){
-        const rest = [...S.chats].sort((a,b) => b.ts - a.ts);
+        const rest = [...S.chats].filter(x => (x.messages || []).length).sort((a,b) => b.ts - a.ts);
         S.active = rest.length ? rest[0].id : null;
       }
       save(); renderChat(); toast('Chat deleted');
     };
     box.append(b);
   });
+}
+/* ---------- inline rename — Enter saves, Esc backs out, blur saves ---------- */
+function startChatRename(c, item){
+  if(item.querySelector('.cl-rename')) return;
+  item.classList.add('rename');
+  const tx = item.querySelector('.cl-t'); if(!tx) return;
+  tx.style.display = 'none';
+  const inp = document.createElement('input'); inp.className = 'cl-rename';
+  inp.value = c.title === 'New Project' ? '' : (c.title || '');
+  inp.placeholder = 'Name this chat'; inp.maxLength = 120; inp.spellcheck = false;
+  tx.parentNode.insertBefore(inp, tx);
+  requestAnimationFrame(() => { try{ inp.focus(); inp.select(); }catch(e){} });
+  let closed = false;
+  const done = ok => {
+    if(closed) return; closed = true;
+    const v = inp.value.trim();
+    if(ok && v) c.title = v.slice(0, 120);
+    item.classList.remove('rename');
+    inp.remove(); tx.style.display = '';
+    if(ok && v){
+      save();
+      if(S.active === c.id){ const t = $('#chatTitle'); if(t) t.textContent = c.title; }
+      toast('Chat renamed');
+    }else renderChatList();
+  };
+  inp.onclick = e => e.stopPropagation();
+  inp.onpointerdown = e => e.stopPropagation();
+  inp.onkeydown = e => {
+    e.stopPropagation();
+    if(e.key === 'Enter') done(true);
+    else if(e.key === 'Escape') done(false);
+  };
+  inp.onblur = () => done(true);
 }
 
 /* ---------- mode picker — Koder / QnA (the GLM family stays behind it) ---------- */
@@ -3420,6 +3497,19 @@ updateSyncUI();
 renderStatus();
 netCheck();                                         // ping the hosted brain once for the status bar
 setInterval(netCheck, 20000);                       // chip self-heals: offline flips back to online on its own
+/* ---------- New chat — a blank chat, ready for the first message ---------- */
+$('#btnNewChat').onclick = () => {
+  if(window.__xrLocked){ visitorSigninPrompt(); return; }
+  const cur = currentChat();
+  if(cur.messages && cur.messages.length){
+    const c = { id: uid(), title: 'New Project', ts: now(), messages: [] };
+    S.chats.push(c); S.active = c.id;
+  }else{
+    S.active = cur.id;                             // the current chat is already a blank new one
+  }
+  save(); showView('home');
+  const hi = $('#homeInput'); if(hi) hi.focus();
+};
 $('#chatInput').disabled = false;
 </script>
 <script>/* ===== XR-TRIPLATFORM runtime · iOS · Android · PC ===== */
