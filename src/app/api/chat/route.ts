@@ -10,7 +10,7 @@ import { saveAsset, saveAssetBytes, makeZip, ON_VERCEL } from "../../../lib/asse
 import { produceBinary } from "../../../lib/xrbuild";
 import { produceAndroid } from "../../../lib/xrandroid";
 import { producePWA } from "../../../lib/xrpwa";
-import { firebaseDb, verifiedGoogleSession, firebaseConfigured } from "../../../lib/firebase-server";
+import { firebaseDb, verifiedGoogleSession, firebaseConfigured, mintRelayStamp } from "../../../lib/firebase-server";
 import { reserveDailyMessage } from "../../../lib/daily-message-policy.mjs";
 import { XR_SECRETS } from "../../../lib/xrsecrets";
 import { startVideoGen } from "../../../lib/videogen";
@@ -39,7 +39,7 @@ async function runBash(command: string): Promise<{ out: string; err: string; cod
   });
 }
 
-async function startStoryFilm(prompt: string, req: Request): Promise<string> {
+async function startStoryFilm(prompt: string, req: Request, relayStamp: string): Promise<string> {
   if (!ON_VERCEL) return storyBrainStart(prompt, { aspect: "16:9", duration: 24 }) || "";
   try {
     const fwd = await fetch(MIRROR_BASE + "/api/video", {
@@ -47,6 +47,7 @@ async function startStoryFilm(prompt: string, req: Request): Promise<string> {
       headers: {
         "content-type": "application/json",
         "x-xr-via": "mirror-forward",
+        "x-xr-stamp": relayStamp,
         cookie: req.headers.get("cookie") || "",
         ...Object.fromEntries([...req.headers].filter(([k]) => k.startsWith("x-") && k !== "x-xr-via")),
       },
@@ -883,7 +884,7 @@ function googleVerbatim(q: string, items: SearchItem[]): { candidates: { answer:
 // VERBATIM — no model touches a character (user directive: "exactly copy
 // pasting google search answers"). null → Google is walled/down and the
 // plain ladder (tier 2) answers instead.
-async function qnaGooglePaste(q: string, req: Request, left: () => number): Promise<{ paste: string; fwdErr: string; trace: string }> {
+async function qnaGooglePaste(q: string, req: Request, left: () => number, relayStamp: string): Promise<{ paste: string; fwdErr: string; trace: string }> {
   let serp: SerpOut | null = null;
   let fwdErr = "";
   let fwdTried = false;
@@ -901,6 +902,7 @@ async function qnaGooglePaste(q: string, req: Request, left: () => number): Prom
       const fwd = await fetch(MIRROR_BASE + "/api/serp?q=" + encodeURIComponent(q), {
         headers: {
           "x-xr-via": "mirror-forward",
+          "x-xr-stamp": relayStamp,
           cookie: req.headers.get("cookie") || "",
         },
         signal: AbortSignal.timeout(45_000),
@@ -1738,6 +1740,12 @@ export async function POST(req: Request) {
   // of silently degrading to a device-keyed guest tier (the old "logged in
   // but shows guest mode" bug).
   if (!user) return NextResponse.json({ ok: false, error: "auth" }, { status: 401 });
+  // Vercel's own verification, carried to firebase-less hosts: the mirror
+  // space has no service account, so every relayed ask 401'd there and prod
+  // fell to its weakest lanes. The stamp is HMAC'd with the shared server
+  // secret and dies in 2 minutes; the mirror trusts it INSTEAD of re-reading
+  // Google (Vercel already enforced the email policy at mint time).
+  const relayStamp = mintRelayStamp(user);
   const master = (user.email || "").toLowerCase() === MASTER_EMAIL; // owner — no daily caps
   // forwarded from the Vercel mirror lane — Vercel already gated quota; a
   // second reserve here would double-count every member message
@@ -1833,6 +1841,7 @@ export async function POST(req: Request) {
         headers: {
           "content-type": "application/json",
           "x-xr-via": "mirror-forward",
+          "x-xr-stamp": relayStamp,
           cookie: req.headers.get("cookie") || "",
           ...Object.fromEntries([...req.headers].filter(([k]) => k.startsWith("x-"))),
         },
@@ -2043,7 +2052,7 @@ export async function POST(req: Request) {
       // directive: "exactly copy pasting google search answers"). Google
       // walled / chromium missing → Tier 2 below.
       if (mode === "qna") {
-        const hit = await qnaGooglePaste(q2, req, leftMs);
+        const hit = await qnaGooglePaste(q2, req, leftMs, relayStamp);
         if (hit?.paste) {
           return done({ ok: true, text: hit.paste, engine: "google-search", mode, serp: 1 });
         }
@@ -2189,7 +2198,7 @@ export async function POST(req: Request) {
       // the bhul-bill pipeline, see startStoryFilm); the gateway ladder (5s
       // clips) catches a busy studio.
       if (a.action === "video") {
-        const sbTid = await startStoryFilm(a.prompt, req);
+        const sbTid = await startStoryFilm(a.prompt, req, relayStamp);
         if (sbTid) {
           return done({
             ok: true,
@@ -2426,7 +2435,7 @@ export async function POST(req: Request) {
   // video — the story-brain lane films first (a real multi-scene film via the
   // bhul-bill pipeline, see startStoryFilm); the client polls /api/video-status
   if (act.action === "video") {
-    const sbTid = await startStoryFilm(act.prompt, req);
+    const sbTid = await startStoryFilm(act.prompt, req, relayStamp);
     if (sbTid) return done({
       ok: true,
       text: "On it — I'm storyboarding and filming that now. It usually takes 2-4 minutes; the film drops right here the moment it's ready.",
