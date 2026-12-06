@@ -307,6 +307,10 @@ const TOOL_RULES =
   "If the user asks you to CREATE, WRITE, SAVE or EXPORT a file (code, source, document, data, config — e.g. main.cpp, notes.md, data.xml, script.py, index.html), reply with ONLY:\n" +
   '{"action":"file","name":"<filename.ext>","files":[{"name":"<filename.ext>","content":"<the FULL file content>"}]}\n' +
   "HTML / CSS / website / landing-page requests ALWAYS ship the REAL files through this action (name them .html, .css, .js …) or the zip action for multi-file sites — NEVER answer with a code block alone.\n" +
+  "BROWSER GAMES — if the user asks to MAKE/CREATE/BUILD a game (browser game, snake, tetris, pong, breakout, flappy bird, space invaders, minesweeper, wordle, 2048, tic-tac-toe, memory match, quiz game, platformer, racing, shooter, puzzle, arcade, playable web toy — even \"make me a game\" with no other detail), reply with ONLY:\n" +
+  '{"action":"file","name":"<game-name>.html","files":[{"name":"<game-name>.html","content":"<the COMPLETE playable game>"}]}\n' +
+  "GAME QUALITY BAR — one self-contained .html file (inline CSS+JS, no external assets or CDNs unless the user named one), a real PLAYABLE game never a demo: title/start overlay, requestAnimationFrame game loop, keyboard AND touch/on-screen controls so it works on a phone, score + best score kept in localStorage, pause on P/Esc and when the tab hides, clean game-over state and one-click restart, increasing difficulty, polished visuals (gradients, glow, particles where they help) and short WebAudio bleeps. Handle resize. An unfinished or non-playable game is the ONLY failure — never answer a game ask with a bare code block.\n" +
+  "FULL-STACK / multi-file website asks (frontend + backend, portfolio, business site, dashboard, web app) use the zip action with a REAL project tree: index.html + styles.css + script.js for a static site, or a Node/Express layout (server.js, package.json, routes) when a backend was asked for — every file COMPLETE and consistent with the others, plus a README.md with exact run steps (open index.html / npm install && npm start). The user downloads ONE .zip holding the whole source and runs it locally.\n" +
   "If the user asks for an Excel sheet, spreadsheet, workbook, table with formulas, budget, report or data as a REAL .xlsx file, reply with ONLY:\n" +
   '{"action":"xlsx","name":"<file>.xlsx","sheets":[{"name":"<tab name>","headers":["Item","Qty","Price"],"rows":[["Nails",100,1.5],["Total",{"formula":"SUM(B2:B3)"},2.5]]}]}\n' +
   '(the server builds the REAL styled .xlsx — bold frozen header row with filters, auto column widths, numbers as real numbers, strings starting with "=" become live formulas. Up to 8 sheets × 4000 rows. Use for ANY spreadsheet/data/finance/report ask.)\n' +
@@ -347,6 +351,56 @@ type Action =
 // JSON snippet inside are just code, never a tool call. EXCEPTION: file/zip
 // directives legitimately carry the full file content, so they may be long —
 // but only when they start with the exact directive prefix.
+// tolerant action-JSON reader — brains occasionally emit invalid JSON escapes
+// (\' or \x in file content) or raw newlines inside string literals; a strict
+// parse would throw the whole game/site away, so repair before giving up
+function parseJsonLoose(s: string): Record<string, unknown> | null {
+  try {
+    return JSON.parse(s) as Record<string, unknown>;
+  } catch {
+    /* repair below */
+  }
+  try {
+    let out = "";
+    let inStr = false;
+    for (let i = 0; i < s.length; i++) {
+      const c = s[i];
+      if (!inStr) {
+        if (c === '"') inStr = true;
+        out += c;
+        continue;
+      }
+      if (c === "\\") {
+        const n = s[i + 1] || "";
+        if (n === '"' || n === "\\" || n === "/" || n === "b" || n === "f" || n === "n" || n === "r" || n === "t") {
+          out += c + n;
+          i++;
+        } else if (n === "u" && /^[0-9a-fA-F]{4}/.test(s.slice(i + 2, i + 6))) {
+          out += c + s.slice(i + 1, i + 6);
+          i += 5;
+        } else {
+          out += "\\\\"; // invalid escape → literal backslash, keep the content
+        }
+        continue;
+      }
+      if (c === '"') {
+        inStr = false;
+        out += c;
+        continue;
+      }
+      const code = c.charCodeAt(0);
+      if (code < 0x20) {
+        out += code === 10 ? "\\n" : code === 13 ? "\\r" : code === 9 ? "\\t" : "\\u" + code.toString(16).padStart(4, "0");
+        continue;
+      }
+      out += c;
+    }
+    return JSON.parse(out) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
 function parseAction(reply: string | null): Action | null {
   if (!reply) return null;
   const s = reply.trim().replace(/^```[a-z]*\s*/i, "").replace(/\s*```$/, "").trim();
@@ -354,7 +408,8 @@ function parseAction(reply: string | null): Action | null {
   const isMo = s.startsWith('{"action":"mograph"'); // motion-graphics story code rides the directive too
   if (s.length > (isFileDir ? 600000 : isMo ? 200000 : 600) || !s.startsWith("{")) return null;
   try {
-    const o = JSON.parse(s) as Record<string, unknown>;
+    const o = parseJsonLoose(s) as Record<string, unknown> | null;
+    if (!o) return null;
     if (o.action === "search" && typeof o.query === "string" && o.query.trim().length > 1) {
       return { action: "search", query: o.query.trim().slice(0, 200) };
     }
@@ -516,14 +571,14 @@ function fenceExt(content: string, lang: string): string {
 }
 // only WEBSITE/file asks convert code fences — plain "write a js function"
 // asks keep their inline code visible (that is what the user wants to read)
-const FILE_ASK = /(\.html|\.css|\.svg|website|web\s?page|landing page|single file|as a file|html file|css file|html page|css page)/i;
+const FILE_ASK = /(\.html|\.css|\.svg|website|web\s?page|landing page|single file|as a file|html file|css file|html page|css page|browser game|\bgame\b|arcade|playable|\bsnake\b|tetris|\bpong\b|breakout|flappy|space invaders|minesweeper|wordle|2048 game|tic.?tac.?toe|memory game|quiz game|platformer|three\.?js|web ?app|calculator|to.?do app|kanban)/i;
 function fileAsk(q: string): boolean {
   return /\b(make|create|build|write|generate|design|code|give|need|want)\b/i.test(q) && FILE_ASK.test(q);
 }
 // any ask whose reply is a REAL file — the job lane (async build + client
 // auto-retry polling) covers these, since full generations outrun every
 // proxy cap between prod and the mirror
-const NEEDS_JOB = /(\.(xlsx|pptx|docx|csv|html|css|js|ts|tsx|jsx|py|md|json|xml|svg|txt)\b|excel|spreadsheet|workbook|powerpoint|presentation|slides|deck|ppt\b|website|web\s?page|landing page|html|css)/i;
+const NEEDS_JOB = /(\.(xlsx|pptx|docx|csv|html|css|js|ts|tsx|jsx|py|md|json|xml|svg|txt)\b|excel|spreadsheet|workbook|powerpoint|presentation|slides|deck|ppt\b|website|web\s?page|landing page|html|css|browser game|\bgame\b|arcade|playable|\bsnake\b|tetris|\bpong\b|breakout|flappy|space invaders|minesweeper|wordle|2048 game|tic.?tac.?toe|memory game|quiz game|platformer|three\.?js|web ?app|calculator|to.?do app|kanban)/i;
 function needsJob(q: string): boolean {
   return /\b(make|create|build|write|generate|design|produce|prepare|give|need|want)\b/i.test(q) && NEEDS_JOB.test(q);
 }
@@ -1315,7 +1370,7 @@ async function orChat(
           "HTTP-Referer": "https://xr-code.vercel.app",
           "X-Title": "XR-Code",
         },
-        body: JSON.stringify({ model, messages, max_tokens: 4096 }),
+        body: JSON.stringify({ model, messages, max_tokens: FILE_MODE ? 12288 : 4096 }),
         signal: AbortSignal.timeout(Math.min(30_000, Math.max(6_000, leftMs() - 4_000))),
       }),
       new Promise<null>(r => setTimeout(() => r(null), Math.min(32_000, Math.max(7_000, leftMs() - 3_000)))),
@@ -1358,7 +1413,7 @@ async function primeChat(sys: string, msgs: { role: "user" | "assistant"; conten
       fetch(PRIME_BASE + "/v1/messages", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${PRIME_KEY}` },
-        body: JSON.stringify({ model, max_tokens: 4096, system: sys, messages: clean }),
+        body: JSON.stringify({ model, max_tokens: FILE_MODE ? 12288 : 4096, system: sys, messages: clean }),
         signal: AbortSignal.timeout(Math.min(25_000, Math.max(6_000, leftMs() - 4_000))),
       }),
       new Promise<null>(r => setTimeout(() => r(null), Math.min(27_000, Math.max(7_000, leftMs() - 3_000)))),
@@ -1408,10 +1463,10 @@ async function glmChat(sys: string, msgs: { role: "user" | "assistant"; content:
           model,
           messages: [{ role: "system", content: sys }, ...msgs],
           ...(glmish ? { thinking: { type: "disabled" as const } } : {}),
-          // the ~4k default ceiling truncated file generations mid-JSON;
-          // file asks use 4096 ON PURPOSE — compact files fit complete and
-          // the lane finishes fast (see FILE_MODE)
-          max_tokens: FILE_MODE ? 4096 : 8192,
+          // file generations need real room — a complete playable game or a
+          // multi-file site is 6-12k tokens; the old 4096 ceiling truncated
+          // exactly the asks the job lane exists for (salvage stays as the net)
+          max_tokens: FILE_MODE ? 12288 : 8192,
         }),
         new Promise<null>(r => setTimeout(() => r(null), Math.min(LONG_LANE_CAP, Math.max(25_000, leftMs() - 3_000)))),
       ])) as { choices?: { message?: { content?: string } }[] } | null;
