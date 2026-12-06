@@ -1,5 +1,5 @@
 import GoogleSigninGate from '@/components/google-signin-gate'
-import AppShell from '../_shell'
+import AppShell from '../../_shell'
 
 // chat.z.ai-style per-chat deep link: /c/<chatId> boots XR-Code straight into
 // that conversation. The app mirrors the open chat back to the address bar

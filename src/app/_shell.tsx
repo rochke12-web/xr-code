@@ -39,10 +39,23 @@ function AppShell({ initialChat = '' }: { initialChat?: string }) {
       return m ? m[1] : ''
     }
     const post = (msg: Record<string, unknown>) => {
-      try { f.contentWindow?.postMessage(msg, window.location.origin) } catch { /* frame navigating */ }
+      // the app frame is srcdoc: some embedders (headless chromium, sandboxed
+      // hosts) give it an opaque origin, where a concrete targetOrigin drops
+      // silently - probe the frame's origin, fall back to '*'
+      try {
+        let target = '*'
+        try {
+          const o = f.contentWindow?.location.origin
+          if (o && o !== 'null') target = o
+        } catch { /* cross-origin frame - keep '*' */ }
+        f.contentWindow?.postMessage(msg, target)
+      } catch { /* frame navigating */ }
     }
     const onMessage = (ev: MessageEvent) => {
-      if (ev.origin !== window.location.origin || ev.source !== f.contentWindow) return
+      // sender pin is the load-bearing check; 'null' covers opaque-origin
+      // srcdoc embeds (headless chromium) where the app cannot inherit ours
+      if (ev.source !== f.contentWindow) return
+      if (ev.origin !== window.location.origin && ev.origin !== 'null') return
       const d = ev.data as { type?: string; id?: unknown } | null
       if (!d || typeof d.type !== 'string') return
       if (d.type === 'xr-hello') {

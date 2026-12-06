@@ -1,107 +1,46 @@
 <script>
-/* ===== XR-ZAI-CHAT-PATCH v1 — chat.z.ai-style chat history + per-chat links =====
+/* ===== XR-ZAI-CHAT-PATCH v2 -- per-chat deep links + share (the URL layer) =====
+   The app itself owns the sidebar experience (date groups, pin, rename,
+   delete, new chat) -- this patch adds only what the app cannot do alone:
+   the ADDRESS BAR, chat.z.ai style.
    Protocol with the app shell (src/app/_shell.tsx):
-     payload -> parent : {type:'xr-hello'}                    boot handshake
-     payload -> parent : {type:'xr-chat-nav', id, title}      the open chat changed
-     payload -> parent : {type:'xr-chat-url-req'}             share button wants origin
-     parent  -> payload: {type:'xr-chat-open', id}            deep link / back button
-     parent  -> payload: {type:'xr-chat-home'}                back to the home canvas
-     parent  -> payload: {type:'xr-chat-url', origin}         real origin for share links
-   The app's own code is obfuscated, so this patch drives it through its own
-   UI (sidebar item clicks) and guards the chat store at the edges: the
-   localStorage write path (renames survive every app save) and the cloud
-   sync PUT (renames ride every /api/chats sync). Chat store shape:
-   localStorage['xrcode.v1'] = {chats:[{id,title,ts,messages}], active, ...} */
+     payload -> parent : {type:'xr-hello'}                  boot handshake
+     payload -> parent : {type:'xr-chat-nav', id, title}    the open chat changed
+     payload -> parent : {type:'xr-chat-url-req'}           share wants the real origin
+     parent  -> payload: {type:'xr-chat-open', id}          deep link / back button
+     parent  -> payload: {type:'xr-chat-home'}              back to the home canvas
+     parent  -> payload: {type:'xr-chat-url', origin}       real origin for share links
+   The app's code is obfuscated at build time, so this patch drives it through
+   its own UI: sidebar items get a data-xr-id stamp (title -> id from the
+   localStorage store), deep links click the matching item, and the open chat
+   mirrors back to the shell, which rewrites the URL to /c/<id>. */
 (function () {
   'use strict';
   var KEY = 'xrcode.v1';
-  var RENKEY = 'xr-chat-renames';
   var gateOrigin = '';
   var suppressNav = false;   // true while a deep link / home jump is resolving
   var shareWait = null;      // pending share -> origin callback
   var openTimer = 0;
   var lastChatNav = null;
-  var renames = loadRenames();
 
   function store() { try { return JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { return {}; } }
-  function loadRenames() { try { var r = JSON.parse(sessionStorage.getItem(RENKEY) || '{}'); return (r && typeof r === 'object') ? r : {}; } catch (e) { return {}; } }
-  function saveRenames() { try { sessionStorage.setItem(RENKEY, JSON.stringify(renames)); } catch (e) {} }
-  function send(msg) { try { (window.parent || window).postMessage(msg, gateOrigin || window.location.origin); } catch (e) {} }
-  function titleOf(s) {
+  function send(msg) {
+    // the app frame is srcdoc: some embedders (headless chromium, sandboxed
+    // hosts) report an opaque origin, where a concrete targetOrigin throws or
+    // silently drops - probe the parent's origin, fall back to '*'
+    try {
+      var t = window.parent.location.origin;
+      try { (window.parent || window).postMessage(msg, (!t || t === 'null') ? '*' : t); return; } catch (e) {}
+    } catch (e) {}
+    try { (window.parent || window).postMessage(msg, '*'); } catch (e) {}
+  }
+  function activeChat(s) {
     var chats = s.chats || [];
-    for (var i = 0; i < chats.length; i++) if (chats[i] && chats[i].id === s.active) return String(chats[i].title || '');
-    return '';
+    for (var i = 0; i < chats.length; i++) if (chats[i] && chats[i].id === s.active) return chats[i];
+    return null;
   }
 
-  // ---- store guard: renames survive every app-driven save -----------------
-  function applyRenames(json) {
-    var s = JSON.parse(json);
-    if (!s || !Array.isArray(s.chats)) return json;
-    var hit = false;
-    s.chats.forEach(function (c) {
-      var r = c && c.id && renames[c.id];
-      if (r && r.to && c.title !== r.to) { c.title = r.to; hit = true; }
-    });
-    return hit ? JSON.stringify(s) : json;
-  }
-  try {
-    var _setItem = Storage.prototype.setItem;
-    Storage.prototype.setItem = function (k, v) {
-      if (this === window.localStorage && k === KEY && typeof v === 'string' && v.length > 2) {
-        try { v = applyRenames(v); } catch (e) { /* keep the app's own write */ }
-      }
-      return _setItem.call(this, k, v);
-    };
-  } catch (e) {}
-
-  // ---- fetch guard: renames ride every cloud sync PUT ---------------------
-  try {
-    var _fetch = window.fetch;
-    window.fetch = function (url, opts) {
-      try {
-        var u = typeof url === 'string' ? url : (url && url.url) || '';
-        if (opts && String(opts.method || 'GET').toUpperCase() === 'PUT' && /\/api\/chats(\?|$)/.test(u) && typeof opts.body === 'string') {
-          var j = JSON.parse(opts.body);
-          if (j && Array.isArray(j.chats)) {
-            var hit = false;
-            j.chats.forEach(function (c) {
-              var r = c && c.id && renames[c.id];
-              if (r && r.to && c.title !== r.to) { c.title = r.to; hit = true; }
-            });
-            if (hit) opts = Object.assign({}, opts, { body: JSON.stringify(j) });
-          }
-        }
-      } catch (e) { /* pass through untouched */ }
-      return _fetch.call(this, url, opts);
-    };
-  } catch (e) {}
-
-  // ---- style ---------------------------------------------------------------
-  function injectStyle() {
-    if (document.getElementById('xr-zai-style')) return;
-    var css = [
-      '.xr-newchat{display:flex;align-items:center;gap:9px;width:calc(100% - 20px);margin:0 10px 8px;padding:8px 12px;border-radius:10px;border:1px solid rgba(128,128,128,.28);background:transparent;color:inherit;opacity:.85;font:600 12.5px Inter,system-ui,sans-serif;letter-spacing:.01em;cursor:pointer;transition:background .15s,opacity .15s;text-align:left}',
-      '.xr-newchat:hover{background:rgba(128,128,128,.14);opacity:1}',
-      '.xr-newchat svg{width:14px;height:14px;flex:none}',
-      '.xr-group-label{font-size:9.5px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:inherit;opacity:.42;padding:12px 12px 5px;user-select:none;pointer-events:none}',
-      '.xr-cl-acts{display:inline-flex;gap:2px;margin-left:auto;opacity:0;transition:opacity .12s}',
-      '.cl-item:hover .xr-cl-acts,.cl-item:focus-within .xr-cl-acts{opacity:1}',
-      '.xr-cl-b{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;border:none;background:transparent;color:inherit;opacity:.6;cursor:pointer;padding:0}',
-      '.xr-cl-b:hover{background:rgba(128,128,128,.2);opacity:1}',
-      '.xr-cl-b svg{width:12px;height:12px;pointer-events:none}',
-      '.xr-ren{min-width:0;width:88%;background:rgba(128,128,128,.16);border:1px solid rgba(128,128,128,.35);border-radius:6px;color:inherit;font:500 12px Inter,system-ui,sans-serif;padding:2px 6px;outline:none}',
-      '.xr-toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);max-width:80vw;background:#141414;border:1px solid rgba(255,255,255,.16);color:#eee;padding:9px 16px;border-radius:10px;font:500 12px Inter,system-ui,sans-serif;z-index:99999;box-shadow:0 12px 40px rgba(0,0,0,.45)}'
-    ].join('\n');
-    var st = document.createElement('style');
-    st.id = 'xr-zai-style';
-    st.textContent = css;
-    document.head.appendChild(st);
-  }
-
-  var PEN_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>';
-  var LINK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>';
-  var PLUS_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
-
+  // ---- toast (the app's own lives inside its obfuscated scope) -------------
   function toast(msg) {
     try {
       var old = document.querySelector('.xr-toast');
@@ -113,101 +52,47 @@
       setTimeout(function () { if (d.parentNode) d.parentNode.removeChild(d); }, 2600);
     } catch (e) {}
   }
-
-  // ---- sidebar: stamp ids + hover actions + date group labels --------------
-  function bucket(ts) {
-    try {
-      var day = function (x) { return new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(); };
-      var diff = (day(new Date()) - day(new Date(ts))) / 86400000;
-      if (diff < 1) return 'Today';
-      if (diff < 2) return 'Yesterday';
-      if (diff < 8) return 'Previous 7 days';
-      return 'Older';
-    } catch (e) { return 'Older'; }
+  function injectStyle() {
+    if (document.getElementById('xr-zai-style')) return;
+    var st = document.createElement('style');
+    st.id = 'xr-zai-style';
+    st.textContent = '.xr-toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);max-width:80vw;background:#141414;border:1px solid rgba(255,255,255,.16);color:#eee;padding:9px 16px;border-radius:10px;font:500 12px Inter,system-ui,sans-serif;z-index:99999;box-shadow:0 12px 40px rgba(0,0,0,.45)}';
+    document.head.appendChild(st);
   }
 
-  function groupLabels(list, s) {
-    Array.prototype.forEach.call(list.querySelectorAll('.xr-group-label'), function (n) {
-      if (n.parentNode) n.parentNode.removeChild(n);
-    });
-    var prev = null;
-    Array.prototype.forEach.call(list.querySelectorAll('.cl-item'), function (it) {
-      var id = it.getAttribute('data-xr-id');
-      var c = null;
-      var chats = s.chats || [];
-      for (var i = 0; i < chats.length; i++) if (chats[i] && chats[i].id === id) { c = chats[i]; break; }
-      var b = c && c.ts ? bucket(c.ts) : 'Older';
-      if (b !== prev) {
-        prev = b;
-        var lab = document.createElement('div');
-        lab.className = 'xr-group-label';
-        lab.textContent = b;
-        list.insertBefore(lab, it);
-      }
-    });
-  }
+  // ---- sidebar: stamp chat ids + a Share hover action ----------------------
+  var LINK_SVG = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>';
 
-  function mkBtn(svg, title) {
-    var b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'xr-cl-b';
-    b.title = title;
-    b.setAttribute('aria-label', title);
-    b.innerHTML = svg;
-    return b;
-  }
-
-  function startRename(it, id) {
-    if (it.__xrRenaming) return;
-    var t = it.querySelector('.cl-t');
-    if (!t) return;
-    var from = t.textContent || '';
-    it.__xrRenaming = true;
-    var inp = document.createElement('input');
-    inp.className = 'xr-ren';
-    inp.value = from;
-    inp.maxLength = 80;
-    t.style.display = 'none';
-    if (t.parentNode) t.parentNode.insertBefore(inp, t); else it.appendChild(inp);
-    try { inp.focus(); inp.select(); } catch (e) {}
-    var done = function (save) {
-      if (!it.__xrRenaming) return;
-      it.__xrRenaming = false;
-      var to = (inp.value || '').trim();
-      if (inp.parentNode) inp.parentNode.removeChild(inp);
-      t.style.display = '';
-      if (save && to && to !== from) applyRename(id, from, to);
-      else stampSoon();
+  function share(id) {
+    var build = function (origin) {
+      if (!origin) { toast('Chat links work on the hosted XR-Code app'); return; }
+      var url = String(origin).replace(/\/+$/, '') + '/c/' + encodeURIComponent(id);
+      var okd = function () { toast('Chat link copied - anyone who opens it lands in this chat'); };
+      var fb = function () {
+        try {
+          var ta = document.createElement('textarea');
+          ta.value = url;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+          okd();
+        } catch (e) { toast('Copy failed - ' + url); }
+      };
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(okd, fb);
+        else fb();
+      } catch (e) { fb(); }
     };
-    inp.addEventListener('keydown', function (ev) {
-      if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); done(true); }
-      else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); done(false); }
-    });
-    inp.addEventListener('blur', function () { done(true); });
-    inp.addEventListener('click', function (ev) { ev.stopPropagation(); });
-  }
-
-  function applyRename(id, from, to) {
-    renames[id] = { from: from, to: to };
-    saveRenames();
-    try { localStorage.setItem(KEY, JSON.stringify(store())); } catch (e) {} // guard injects the title
-    stampSoon();
-  }
-
-  function addActs(it, id) {
-    if (it.__xrActs) return;
-    var bar = document.createElement('span');
-    bar.className = 'xr-cl-acts';
-    var bR = mkBtn(PEN_SVG, 'Rename chat');
-    bR.addEventListener('click', function (ev) { ev.stopPropagation(); startRename(it, id); });
-    var bS = mkBtn(LINK_SVG, 'Share chat link');
-    bS.addEventListener('click', function (ev) { ev.stopPropagation(); share(id); });
-    bar.appendChild(bR);
-    bar.appendChild(bS);
-    var after = it.querySelector('.cl-x');
-    if (after && after.parentNode === it) it.insertBefore(bar, after);
-    else it.appendChild(bar);
-    it.__xrActs = bar;
+    if (window.parent !== window) {
+      shareWait = build;
+      send({ type: 'xr-chat-url-req' });
+      setTimeout(function () { if (shareWait === build) { shareWait = null; build(gateOrigin && gateOrigin !== 'null' ? gateOrigin : (window.location.origin !== 'null' ? window.location.origin : '')); } }, 500);
+    } else {
+      build(window.location.origin);
+    }
   }
 
   function stampNow() {
@@ -215,32 +100,36 @@
     var list = document.getElementById('chatList');
     if (!list) return;
     var map = {};
-    var push = function (k, v) { if (k) { if (!map[k]) map[k] = []; map[k].push(v); } };
     (s.chats || []).forEach(function (c) {
-      if (!c || !c.id) return;
-      var t = String(c.title || '');
-      push(t, c.id);
-      var r = renames[c.id];
-      if (r && r.from && r.from !== t) push(r.from, c.id);
-      if (r && r.to) push(r.to, c.id);
+      if (c && c.id) {
+        var t = String(c.title || 'New chat');
+        if (!map[t]) map[t] = c.id;
+      }
     });
     Array.prototype.forEach.call(list.querySelectorAll('.cl-item'), function (it) {
       var t = it.querySelector('.cl-t');
-      var ids = (t && map[t.textContent]) || [];
-      if (!ids.length) {
-        it.removeAttribute('data-xr-id');
-        if (it.__xrActs) it.__xrActs.style.display = 'none';
-        return;
-      }
-      var id = ids[0];
+      var id = t ? map[t.textContent] : '';
+      if (!id) { it.removeAttribute('data-xr-id'); return; }
       var cur = it.getAttribute('data-xr-id');
-      if (cur && ids.indexOf(cur) >= 0) id = cur;
-      it.setAttribute('data-xr-id', id);
-      if (it.__xrActs) it.__xrActs.style.display = '';
-      if (t && renames[id] && renames[id].to && t.textContent !== renames[id].to) t.textContent = renames[id].to;
-      addActs(it, id);
+      // duplicate titles: keep the stamp stable once placed
+      it.setAttribute('data-xr-id', cur && cur !== id ? cur : id);
+      if (!it.__xrShare) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'cl-b';
+        b.title = 'Share chat link';
+        b.setAttribute('aria-label', 'Share chat link');
+        b.innerHTML = LINK_SVG;
+        b.addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          share(it.getAttribute('data-xr-id') || id);
+        });
+        var del = it.querySelector('.cl-x');
+        if (del && del.parentNode === it) it.insertBefore(b, del);
+        else it.appendChild(b);
+        it.__xrShare = b;
+      }
     });
-    groupLabels(list, s);
   }
 
   var mo = null;
@@ -264,65 +153,43 @@
     return true;
   }
 
-  function wireNewChat() {
-    if (document.getElementById('xrNewChat')) return;
-    var head = document.querySelector('.side-head.chats-head');
-    if (!head || !head.parentNode) return;
-    var b = document.createElement('button');
-    b.type = 'button';
-    b.id = 'xrNewChat';
-    b.className = 'xr-newchat';
-    b.title = 'Start a new chat';
-    b.innerHTML = PLUS_SVG + '<span>New chat</span>';
-    b.addEventListener('click', function () {
-      goHome();
-      var inp = document.getElementById('homeInput');
-      try { if (inp) inp.focus(); } catch (e) {}
-    });
-    head.parentNode.insertBefore(b, head.nextSibling);
+  // ---- URL mirroring: the open chat rides to the shell (address bar) -------
+  function pollTick(force) {
+    try {
+      var ci = document.getElementById('chatInput');
+      if (!ci || !ci.offsetParent) { lastChatNav = null; return; }  // chat view hidden
+      if (suppressNav && !force) return;
+      var s = store();
+      var c = s.active ? activeChat(s) : null;
+      // a still-empty brand-new chat keeps the home URL, like chat.z.ai
+      if (!c || !(c.messages || []).length) { lastChatNav = null; return; }
+      if (force || s.active !== lastChatNav) {
+        lastChatNav = s.active;
+        send({ type: 'xr-chat-nav', id: s.active, title: String(c.title || '') });
+      }
+    } catch (e) {}
   }
 
-  // the app never touches the URL — home jumps are explicit user intent
+  function goHome() {
+    suppressNav = true;
+    lastChatNav = null;
+    send({ type: 'xr-chat-nav', id: '' });
+    setTimeout(function () { suppressNav = false; pollTick(true); }, 900);
+  }
   function wireHomeClick() {
+    // Home button and New chat both mean "home canvas" for the address bar
     document.addEventListener('click', function (ev) {
       try {
         var n = ev.target;
         while (n && n !== document.body) {
-          if (n.id === 'btnHome') { goHome(); break; }
+          if (n.id === 'btnHome' || n.id === 'btnNewChat') { goHome(); break; }
           n = n.parentNode;
         }
       } catch (e) {}
     }, true);
   }
 
-  function goHome() {
-    suppressNav = true;
-    lastChatNav = null;
-    try {
-      var h = document.getElementById('btnHome');
-      if (h) h.click();
-    } catch (e) {}
-    send({ type: 'xr-chat-nav', id: '' });
-    setTimeout(function () { suppressNav = false; pollTick(true); }, 900);
-  }
-
-  // ---- URL mirroring: the open chat rides to the shell (address bar) ------
-  function pollTick(force) {
-    try {
-      var ci = document.getElementById('chatInput');
-      var chatView = !!(ci && ci.offsetParent);
-      if (!chatView) { lastChatNav = null; return; }
-      if (suppressNav && !force) return;
-      var s = store();
-      if (!s.active) { lastChatNav = null; return; }
-      if (force || s.active !== lastChatNav) {
-        lastChatNav = s.active;
-        send({ type: 'xr-chat-nav', id: s.active, title: titleOf(s) });
-      }
-    } catch (e) {}
-  }
-
-  // ---- deep links: open a chat by id through the app's own sidebar --------
+  // ---- deep links: open a chat by id through the app's own sidebar ---------
   function openById(id) {
     try {
       var safe = String(id).replace(/[^A-Za-z0-9_-]/g, '');
@@ -332,7 +199,6 @@
       return true;
     } catch (e) { return false; }
   }
-
   function waitActive(id) {
     var t0 = Date.now();
     var t = setInterval(function () {
@@ -345,7 +211,6 @@
       }
     }, 200);
   }
-
   function requestOpen(id) {
     if (!id) return;
     suppressNav = true;
@@ -357,7 +222,7 @@
         openTimer = 0;
         waitActive(id);
       } else if (Date.now() - t0 > 15000) {
-        // chat not in the store yet (cloud sync pending) — release the URL
+        // chat not in the store yet (cloud sync pending) - release the URL
         clearInterval(openTimer);
         openTimer = 0;
         suppressNav = false;
@@ -365,39 +230,7 @@
     }, 650);
   }
 
-  // ---- share: copy the real /c/<id> link -----------------------------------
-  function share(id) {
-    var build = function (origin) {
-      var url = String(origin || '').replace(/\/+$/, '') + '/c/' + encodeURIComponent(id);
-      var okd = function () { toast('Chat link copied - anyone who opens it lands in this chat'); };
-      var fb = function () {
-        try {
-          var ta = document.createElement('textarea');
-          ta.value = url;
-          ta.style.position = 'fixed';
-          ta.style.opacity = '0';
-          document.body.appendChild(ta);
-          ta.select();
-          document.execCommand('copy');
-          document.body.removeChild(ta);
-          okd();
-        } catch (e) { toast('Copy failed - ' + url); }
-      };
-      try {
-        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(okd, fb);
-        else fb();
-      } catch (e) { fb(); }
-    };
-    if (window.parent !== window) {
-      shareWait = build;
-      send({ type: 'xr-chat-url-req' });
-      setTimeout(function () { if (shareWait === build) { shareWait = null; build(gateOrigin || window.location.origin); } }, 500);
-    } else {
-      build(window.location.origin);
-    }
-  }
-
-  // ---- messages from the shell ---------------------------------------------
+  // ---- messages from the shell ----------------------------------------------
   function wireMessages() {
     window.addEventListener('message', function (ev) {
       try {
@@ -423,7 +256,7 @@
     });
   }
 
-  // ---- boot -----------------------------------------------------------------
+  // ---- boot -------------------------------------------------------------------
   function boot() {
     injectStyle();
     wireHomeClick();
@@ -433,7 +266,6 @@
       var t = setInterval(function () { if (armObserver() || ++tries > 40) clearInterval(t); }, 250);
     }
     runStamp();
-    wireNewChat();
     var n = 0;
     var hi = setInterval(function () {
       send({ type: 'xr-hello' });

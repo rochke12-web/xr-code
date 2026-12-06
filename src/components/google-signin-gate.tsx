@@ -81,7 +81,7 @@ export default function GoogleSigninGate({ children }: { children: ReactNode }) 
   useEffect(() => {
     function handleSignOut(event: MessageEvent) {
       const frame = document.querySelector<HTMLIFrameElement>('iframe[title="XR-Code"]')
-      if (event.origin !== window.location.origin || !frame || event.source !== frame.contentWindow || event.data?.type !== 'xr-google-signout' || busy) return
+      if ((event.origin !== window.location.origin && event.origin !== 'null') || !frame || event.source !== frame.contentWindow || event.data?.type !== 'xr-google-signout' || busy) return
       void logout()
     }
     window.addEventListener('message', handleSignOut)
@@ -91,7 +91,7 @@ export default function GoogleSigninGate({ children }: { children: ReactNode }) 
   // the Sign in button in its banner (and on any engine 401 while browsing)
   useEffect(() => {
     function handleOpenSignin(event: MessageEvent) {
-      if (event.origin !== window.location.origin || event.data?.type !== 'xr-open-signin') return
+      if ((event.origin !== window.location.origin && event.origin !== 'null') || event.data?.type !== 'xr-open-signin') return
       setStatus(s => (s === 'ready' ? s : 'signedOut'))
     }
     window.addEventListener('message', handleOpenSignin)
@@ -106,7 +106,14 @@ export default function GoogleSigninGate({ children }: { children: ReactNode }) 
   // enough; Google returns a fresh access token on every popup run.
   function sendDriveToken(token: string | null, error?: string) {
     const frame = document.querySelector<HTMLIFrameElement>('iframe[title="XR-Code"]')
-    frame?.contentWindow?.postMessage({ type: 'xr-drive-token', token, error: error || null }, window.location.origin)
+    // srcdoc embeds can report an opaque origin ('null') where a concrete
+    // targetOrigin drops silently - probe the frame, fall back to '*'
+    let target = '*'
+    try {
+      const o = frame?.contentWindow?.location.origin
+      if (o && o !== 'null') target = o
+    } catch { /* cross-origin frame - keep '*' */ }
+    frame?.contentWindow?.postMessage({ type: 'xr-drive-token', token, error: error || null }, target)
   }
   async function connectDrive() {
     const provider = new GoogleAuthProvider()
@@ -133,7 +140,12 @@ export default function GoogleSigninGate({ children }: { children: ReactNode }) 
   }
   useEffect(() => {
     function handleDrive(event: MessageEvent) {
-      if (event.origin !== window.location.origin || event.data?.type !== 'xr-drive-connect') return
+      const frame = document.querySelector<HTMLIFrameElement>('iframe[title="XR-Code"]')
+      // sender pin + origin: 'null' covers opaque-origin srcdoc embeds
+      // (headless chromium) where the app frame cannot inherit our origin
+      if (!frame || event.source !== frame.contentWindow) return
+      if (event.origin !== window.location.origin && event.origin !== 'null') return
+      if (event.data?.type !== 'xr-drive-connect') return
       void connectDrive()
     }
     window.addEventListener('message', handleDrive)

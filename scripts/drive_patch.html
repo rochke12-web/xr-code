@@ -48,7 +48,14 @@
       if (tag) tag.textContent = 'Open XR-Code from its home page to connect Drive';
       return;
     }
-    try { (window.parent || window).postMessage({ type: 'xr-drive-connect' }, window.location.origin); } catch (e) {}
+    // the gate frame holds the popup; an opaque-origin embed (headless
+    // chromium, sandboxed hosts) rejects a concrete targetOrigin - probe,
+    // then fall back to '*' (the gate pins the sender, not the origin)
+    try {
+      var t = window.parent.location.origin;
+      try { (window.parent || window).postMessage({ type: 'xr-drive-connect' }, (!t || t === 'null') ? '*' : t); return; } catch (e) {}
+    } catch (e) {}
+    try { (window.parent || window).postMessage({ type: 'xr-drive-connect' }, '*'); } catch (e) {}
   }
 
   function wireBtn() {
@@ -60,7 +67,9 @@
   // gate -> token (and failures - the tag says so, the note keeps its how-to)
   window.addEventListener('message', function (ev) {
     try {
-      if (ev.origin !== window.location.origin) return;
+      // sender pin only: in opaque-origin embeds the gate's origin compares
+      // false against this frame's 'null', yet only the gate ever sends here
+      if (ev.source !== window.parent) return;
       var d = ev.data || {};
       if (d.type !== 'xr-drive-token') return;
       setTok(d.token || '');
