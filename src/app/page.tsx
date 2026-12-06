@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import AppShell from './_shell'
 import GoogleSigninGate from '@/components/google-signin-gate'
 
 // The private build never ships to the browser as ciphertext anymore: the
@@ -8,43 +8,13 @@ import GoogleSigninGate from '@/components/google-signin-gate'
 // build_private.py) and /api/shell decrypts and serves the app HTML. The
 // client bundle holds no key and no payload — source protection moved to the
 // server where it can actually hold.
-function AppShell() {
-  const frame = useRef<HTMLIFrameElement>(null)
-
-  useEffect(() => {
-    const f = frame.current
-    if (!f) return
-    let dead = false
-    const load = async () => {
-      for (let attempt = 0; attempt < 2 && !dead; attempt++) {
-        try {
-          const res = await fetch('/api/shell', { cache: 'no-store' })
-          if (!res.ok) throw new Error('shell HTTP ' + res.status)
-          const html = await res.text()
-          if (!html.includes('XR-Code')) throw new Error('shell sanity failed')
-          f.srcdoc = html
-          return
-        } catch {
-          if (attempt < 1) await new Promise(r => setTimeout(r, 1500))
-        }
-      }
-    }
-    load()
-    return () => { dead = true }
-  }, [])
-
-  return (
-    <main style={{ position: 'fixed', inset: 0, background: '#000' }}>
-      <iframe
-        ref={frame}
-        title="XR-Code"
-        allow="clipboard-read; clipboard-write"
-        style={{ width: '100%', height: '100%', border: '0', background: '#000', display: 'block' }}
-      />
-    </main>
-  )
-}
-
+//
+// The shell is the shared one from _shell.tsx — the same component /c/[id]
+// renders — so the app's postMessage bridge (xr-hello / xr-chat-nav) has a
+// listener on the home page too: sidebar switches, a first message in a new
+// chat, and Home all rewrite the address bar here exactly like they do under
+// /c/<id>. (This page used to mount a bridge-less shell and the URL silently
+// never moved off "/" — a new chat stayed on https://…/ forever.)
 export default function Home() {
   return <GoogleSigninGate><AppShell /></GoogleSigninGate>
 }
