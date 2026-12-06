@@ -1669,12 +1669,13 @@ function load(){ try{ const v = JSON.parse(localStorage.getItem(LSKEY)); return 
  * (db/chats/<uid>.json). Pull merges on boot, every save pushes (debounced),
  * so the same account sees the same chats from any browser or device. */
 (function(){
-  let armed = false, timer = null, pulling = false, pushing = false;
+  let armed = false, timer = null, pulling = false, pushing = false, lastPull = 0, lastSig = '';
   function fmtTok(t){
     t = Math.max(0, t|0);
     return t >= 1e6 ? (t/1e6).toFixed(2) + 'M' : t >= 1e3 ? Math.floor(t/1e3) + 'K' : String(t);
   }
   window.__xrCloudFmt = fmtTok;
+  const sigOf = list => list.map(c => (c.id||'') + ':' + (c.ts||0) + ':' + (c.title||'') + ':' + (c.pin ? 1 : 0)).join(',');
   async function pull(){
     if(pulling || !API_BASE) return; pulling = true;
     try{
@@ -1689,24 +1690,32 @@ function load(){ try{ const v = JSON.parse(localStorage.getItem(LSKEY)); return 
           S.chats = merged;
           if(S.active && !merged.find(x => x.id === S.active)) S.active = merged.length ? merged[0].id : null;
           try{ localStorage.setItem(LSKEY, JSON.stringify(S)); }catch(e){}
-          armed = true; window.__xrCloudOn = true;
-          renderChatList(); if(curView === 'chat') renderChat();
+          armed = true; window.__xrCloudOn = true; lastPull = now();   // armed here — pushes work from the FIRST good pull on, even if boot ones failed
+          const s2 = sigOf(merged);
+          if(s2 !== lastSig){                                          // heartbeat pulls stay silent when nothing moved
+            lastSig = s2;
+            renderChatList(); if(curView === 'chat') renderChat();
+          }
           updateSyncUI(d.tokens, d.limit);
           push();                                   // converged copy goes straight back
+          try{ console.log('[XR sync] pulled ' + d.chats.length + ' chat' + (d.chats.length === 1 ? '' : 's') + ' from the cloud — ' + merged.length + ' now on this device, sync live'); }catch(e){}
         }
+      }else if(r.status === 401){
+        if(armed){ armed = false; window.__xrCloudOn = false; try{ console.log('[XR sync] cloud needs a Google sign-in — chats stay on this device until then'); }catch(e){} }
       }
-    }catch(e){}
+    }catch(e){}                                       // network hiccup — the heartbeat retries on its own
     pulling = false;
   }
   async function push(){
     if(!armed || pushing || !API_BASE) return; pushing = true;
     try{
+      const list = S.chats.filter(c => c && !c.guest && (c.messages || []).length);
       const r = await fetch(API_BASE + '/api/chats', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chats: S.chats.filter(c => c && !c.guest && (c.messages || []).length) })  // guest-tagged + still-empty chats never sync
+        body: JSON.stringify({ chats: list })  // guest-tagged + still-empty chats never sync
       });
-      if(r.ok) updateSyncUI();
+      if(r.ok){ updateSyncUI(); try{ console.log('[XR sync] pushed ' + list.length + ' chat' + (list.length === 1 ? '' : 's') + ' to the cloud'); }catch(e){} }
     }catch(e){}
     pushing = false;
   }
@@ -1714,6 +1723,18 @@ function load(){ try{ const v = JSON.parse(localStorage.getItem(LSKEY)); return 
   window.__xrCloudPull = pull;
   window.__xrCloudNow = push;
   window.__xrCloudReset = function(){ armed = false; window.__xrCloudOn = false; clearTimeout(timer); };
+  /* chats follow the account the chat.z.ai way: re-sync when the tab comes
+     back into view (sign-in included — the popup focus change fires this) and
+     on a slow heartbeat while it stays open, so edits made on another device
+     land without a reload. A boot-only pull used to leave sync dead for the
+     whole session whenever that one request failed. */
+  function tick(){
+    if(document.hidden || !API_BASE) return;
+    if(now() - lastPull < 60000) return;
+    pull();
+  }
+  document.addEventListener('visibilitychange', function(){ if(!document.hidden) tick(); });
+  setInterval(tick, 90000);
 })();
 
 /* ---------- motion-graphics studio — the ai-video-editor engine ---------- */
@@ -3974,6 +3995,7 @@ setInterval(function(){
       if (!c || !(c.messages || []).length) { lastChatNav = null; return; }
       if (force || s.active !== lastChatNav) {
         lastChatNav = s.active;
+        try { console.log('[XR url] address bar -> /c/' + s.active); } catch (e) {}
         send({ type: 'xr-chat-nav', id: s.active, title: String(c.title || '') });
       }
     } catch (e) {}
@@ -3982,6 +4004,7 @@ setInterval(function(){
   function goHome() {
     suppressNav = true;
     lastChatNav = null;
+    try { console.log('[XR url] address bar -> / (home canvas)'); } catch (e) {}
     send({ type: 'xr-chat-nav', id: '' });
     setTimeout(function () { suppressNav = false; pollTick(true); }, 900);
   }
@@ -4017,12 +4040,14 @@ setInterval(function(){
         clearInterval(t);
         suppressNav = false;
         pollTick(true);
+        if (done) { try { console.log('[XR url] chat ' + id + ' opened from its link'); } catch (e) {} }
       }
     }, 200);
   }
   function requestOpen(id) {
     if (!id) return;
     suppressNav = true;
+    try { console.log('[XR url] opening chat ' + id + ' from the address bar link...'); } catch (e) {}
     if (openTimer) clearInterval(openTimer);
     var t0 = Date.now();
     openTimer = setInterval(function () {
@@ -4035,6 +4060,7 @@ setInterval(function(){
         clearInterval(openTimer);
         openTimer = 0;
         suppressNav = false;
+        try { console.log('[XR url] chat ' + id + ' is not on this device yet (cloud sync pending) - staying on the home canvas'); } catch (e) {}
       }
     }, 650);
   }
@@ -4070,6 +4096,7 @@ setInterval(function(){
     injectStyle();
     wireHomeClick();
     wireMessages();
+    try { console.log('[XR url] bridge up - every chat mirrors to the address bar as /c/<id>, share buttons copy the link'); } catch (e) {}
     if (!armObserver()) {
       var tries = 0;
       var t = setInterval(function () { if (armObserver() || ++tries > 40) clearInterval(t); }, 250);

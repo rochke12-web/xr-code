@@ -165,6 +165,7 @@
       if (!c || !(c.messages || []).length) { lastChatNav = null; return; }
       if (force || s.active !== lastChatNav) {
         lastChatNav = s.active;
+        try { console.log('[XR url] address bar -> /c/' + s.active); } catch (e) {}
         send({ type: 'xr-chat-nav', id: s.active, title: String(c.title || '') });
       }
     } catch (e) {}
@@ -173,6 +174,7 @@
   function goHome() {
     suppressNav = true;
     lastChatNav = null;
+    try { console.log('[XR url] address bar -> / (home canvas)'); } catch (e) {}
     send({ type: 'xr-chat-nav', id: '' });
     setTimeout(function () { suppressNav = false; pollTick(true); }, 900);
   }
@@ -208,12 +210,14 @@
         clearInterval(t);
         suppressNav = false;
         pollTick(true);
+        if (done) { try { console.log('[XR url] chat ' + id + ' opened from its link'); } catch (e) {} }
       }
     }, 200);
   }
   function requestOpen(id) {
     if (!id) return;
     suppressNav = true;
+    try { console.log('[XR url] opening chat ' + id + ' from the address bar link...'); } catch (e) {}
     if (openTimer) clearInterval(openTimer);
     var t0 = Date.now();
     openTimer = setInterval(function () {
@@ -226,6 +230,7 @@
         clearInterval(openTimer);
         openTimer = 0;
         suppressNav = false;
+        try { console.log('[XR url] chat ' + id + ' is not on this device yet (cloud sync pending) - staying on the home canvas'); } catch (e) {}
       }
     }, 650);
   }
@@ -261,6 +266,7 @@
     injectStyle();
     wireHomeClick();
     wireMessages();
+    try { console.log('[XR url] bridge up - every chat mirrors to the address bar as /c/<id>, share buttons copy the link'); } catch (e) {}
     if (!armObserver()) {
       var tries = 0;
       var t = setInterval(function () { if (armObserver() || ++tries > 40) clearInterval(t); }, 250);
