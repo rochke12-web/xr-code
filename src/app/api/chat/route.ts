@@ -254,9 +254,8 @@ const SYSTEM_AGENT =
   "• After each TOOL RESULT, continue: use another tool if needed, or deliver the final answer. " +
   "• Deliver a COMPLETE final answer: for code tasks, full runnable code; for research, the synthesized findings; " +
   "for creative tasks, the finished asset plus one line presenting it. Never hand back a plan — hand back the result. " +
-  "• Arena style: when you used tools, open the final answer with a compact run log — one short line per step, " +
-  "like `Ran: ls · cat main.cpp · python3 test.py ✓` — then the polished result. That log is part of the answer; " +
-  "the user watches the work like an arena run. " +
+  "• Arena style: the app renders your tool steps as a live strip above the answer — NEVER write your own run log " +
+  "(no `Ran: …` lines, no step summaries) in the final answer. Start straight with the polished result itself. " +
   "• If tools are exhausted or unnecessary, answer directly from your own knowledge. " +
   "• Never mention JSON syntax, engines or infrastructure in the final answer — the run log and result only. " +
   DEPTH_RULES +
@@ -2161,8 +2160,10 @@ export async function POST(req: Request) {
       }
       const a = parseAction(r.text);
       if (!a) {
-        // final answer delivered — the steps render as the client's arena strip
-        return done(await maybeFileAsset({ ok: true, text: r.text, engine: "xr-code", mode, trace, vision: visionBlock || undefined }));
+        // final answer delivered — the steps render as the client's arena strip,
+        // so a model-written `Ran: …` echo line is stripped (belt for the prompt)
+        const finalText = r.text.replace(/^\s*Ran:[^\n]*\n?/i, "").trim() || r.text;
+        return done(await maybeFileAsset({ ok: true, text: finalText, engine: "xr-code", mode, trace, vision: visionBlock || undefined }));
       }
       if (a.action === "search") {
         trace.push(`search "${a.query}"`);
