@@ -647,6 +647,12 @@ html:not(.anim-off) .msg{animation-timing-function:cubic-bezier(.22,1,.36,1)}
 .file-ext{display:inline-flex;align-items:center;justify-content:center;min-width:44px;height:36px;padding:0 7px;border-radius:9px;background:var(--accent-2);color:#fff;font-size:10px;font-weight:800;letter-spacing:.5px}
 .file-name{flex:1;font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .file-meta{font-size:11px;color:var(--muted);white-space:nowrap}
+.file-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.file-run{display:inline-flex;align-items:center;gap:6px;padding:9px 14px;margin:4px 0;border:1px solid var(--accent-2);border-radius:14px;background:var(--accent-2);color:#fff;font-size:12px;font-weight:700;cursor:pointer;transition:transform .25s var(--spring),filter .2s}
+.file-run:hover{transform:translateY(-2px);filter:brightness(1.1)}
+.agent-steps{display:flex;align-items:center;flex-wrap:wrap;gap:5px;margin:2px 0 6px;font-family:var(--font-mono);font-size:11px;color:var(--muted)}
+.agent-steps .astep{display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border:1px solid var(--line);border-radius:999px;background:var(--bg2)}
+.agent-steps .astep b{color:var(--accent-2);font-weight:800}
 .paint-label{font-size:13px;opacity:.75;animation:pulse 1.3s ease-in-out infinite}
 @keyframes pulse{0%,100%{opacity:.4}50%{opacity:.95}}
 .act-row{display:flex;gap:8px;margin:6px 0 2px}
@@ -2420,6 +2426,7 @@ function assetEl(as){
     w.append(v);
   }else if(as && (as.type === 'file' || as.type === 'zip') && as.url){
     // produced file — direct download card (any extension: .cpp .md .xml .zip …)
+    const row = document.createElement('div'); row.className = 'file-row';
     const card = document.createElement('a');
     card.href = as.url; card.download = as.name || '';
     card.className = 'file-card'; card.rel = 'noopener';
@@ -2427,6 +2434,27 @@ function assetEl(as){
     card.innerHTML = '<span class="file-ext">' + ext + '</span>' +
       '<span class="file-name"></span>' +
       '<span class="file-meta">' + (as.size ? window.fmtSz(as.size) : 'download') + ' · tap to save</span>';
+    card.querySelector('.file-name').textContent = as.name || 'file';
+    row.append(card);
+    // arena mode — runnable apps RUN right here: games and sites built by the
+    // brain open in the sandbox (auto-open happens on the live reply; this
+    // button re-runs any saved one, including from history)
+    const fext = ((as.name || '').split('.').pop() || '').toLowerCase();
+    if(fext === 'html' || fext === 'svg' || fext === 'js'){
+      const rb = document.createElement('button'); rb.className = 'file-run'; rb.type = 'button';
+      rb.innerHTML = '<svg class="ic small"><use href="#i-play"/></svg><span>Run</span>';
+      rb.onclick = () => runFileInSandbox(as.url, as.name);
+      row.append(rb);
+    }
+    w.append(row);
+  }else if(as && (as.type === 'file' || as.type === 'zip')){
+    // produced file whose bytes never landed (store blip / pruned asset) — an
+    // honest card instead of a dead link the browser answers "Failed - No file"
+    const card = document.createElement('div'); card.className = 'file-card';
+    const ext = ((as.name || '').split('.').pop() || 'file').toUpperCase().slice(0, 5);
+    card.innerHTML = '<span class="file-ext">' + ext + '</span>' +
+      '<span class="file-name"></span>' +
+      '<span class="file-meta">file unavailable — ask me to rebuild it</span>';
     card.querySelector('.file-name').textContent = as.name || 'file';
     w.append(card);
   }
@@ -2465,20 +2493,47 @@ function speakBtn(text){
   return row;
 }
 /* ---------- sandbox: run HTML / SVG / JS right in the chat ---------- */
-function openSandbox(code, ext){
+function openSandbox(code, ext, name){
+  // arena-style live run: the app executes in an opaque-origin iframe. One
+  // classic crash: generated games touch localStorage, which THROWS on an
+  // opaque origin — a tiny in-memory shim is injected first so the app just
+  // works; keyboard focus lands in the frame so snake is playable at once.
+  const shim = '<scr' + 'ipt>try{window.localStorage.getItem("x")}catch(e){try{Object.defineProperty(window,"localStorage",{configurable:true,value:function(){var s={};return{getItem:function(k){return k in s?s[k]:null},setItem:function(k,v){s[k]=String(v)},removeItem:function(k){delete s[k]},clear:function(){s={}},key:function(i){return Object.keys(s)[i]||null},get length(){return Object.keys(s).length}}}()})}catch(e){}}</scr' + 'ipt>';
   let doc = code;
   if(ext === 'js'){
-    doc = '<!doctype html><html><head><meta charset="utf-8"></head><body>' +
+    doc = '<!doctype html><html><head><meta charset="utf-8">' + shim + '</head><body>' +
       '<pre id="__out" style="font:12px/1.5 monospace;white-space:pre-wrap;padding:10px;margin:0"></pre>' +
       '<scr' + 'ipt>var __o=document.getElementById("__out");var __w=console.log;console.log=function(){var s=[].map.call(arguments,function(x){try{return typeof x==="object"?JSON.stringify(x):String(x)}catch(e){return String(x)}}).join(" ");__o.textContent+=s+"\\n";__w.apply(console,arguments)};try{' + code + '\n}catch(e){__o.textContent+="Error: "+e.message}</scr' + 'ipt></html>';
   }else if(ext === 'svg'){
-    doc = '<!doctype html><html><body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#fff">' + code + '</body></html>';
+    doc = '<!doctype html><html><head>' + shim + '</head><body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#fff">' + code + '</body></html>';
+  }else if(/<head[^>]*>/i.test(doc)){
+    doc = doc.replace(/<head[^>]*>/i, m => m + shim);
+  }else if(/<html[^>]*>/i.test(doc)){
+    doc = doc.replace(/<html[^>]*>/i, m => m + '<head>' + shim + '</head>');
+  }else{
+    doc = shim + doc;
   }
   const back = document.getElementById('sandboxBack');
   if(!back) return;
-  document.getElementById('sandboxName').textContent = 'xr-code.' + ext + ' \u00b7 sandbox';
+  document.getElementById('sandboxName').textContent = (name || 'xr-code.' + ext) + ' \u00b7 sandbox';
   document.getElementById('sandboxFrame').srcdoc = doc;
   back.classList.add('open');
+  try{ document.getElementById('sandboxFrame').focus(); }catch(e){}
+}
+async function runFileInSandbox(url, fname){
+  try{
+    const r = await fetch(url, { cache: 'no-store' });
+    if(!r.ok) throw new Error('fetch ' + r.status);
+    const code = await r.text();
+    const fext = ((fname || '').split('.').pop() || 'html').toLowerCase();
+    openSandbox(code, fext === 'svg' ? 'svg' : fext === 'js' ? 'js' : 'html', fname);
+  }catch(e){ toast('Could not load the file to run it'); }
+}
+function maybeAutoRun(asset){                        // arena mode — a freshly built game/site RUNS at once
+  if(!asset || asset.type !== 'file' || !asset.url) return;
+  const fext = ((asset.name || '').split('.').pop() || '').toLowerCase();
+  if(fext !== 'html' && fext !== 'svg') return;      // single-file apps run; zips stay downloads
+  runFileInSandbox(asset.url, asset.name);
 }
 (function(){
   const back = document.getElementById('sandboxBack');
@@ -2530,6 +2585,16 @@ function msgEl(m, c){
       line.append(chip);
     });
     w.append(line);
+  }
+  if(m.r === 'a' && m.trace && m.trace.length){      // arena-style visible tool use — the steps the agent took
+    const steps = document.createElement('div'); steps.className = 'agent-steps';
+    m.trace.forEach(s => {
+      const sp = document.createElement('span'); sp.className = 'astep';
+      const b = document.createElement('b'); b.textContent = '\u25B8';
+      sp.append(b, document.createTextNode(String(s)));
+      steps.append(sp);
+    });
+    w.append(steps);
   }
   if(m.parts && m.parts.length){
     m.parts.forEach(p => {
@@ -2588,7 +2653,18 @@ function typeReply(c, reply, pen){
   const el = document.createElement('div'); el.className = 'msg a';
   const who = document.createElement('span'); who.className = 'who'; who.textContent = 'XR Code';
   const body = document.createElement('div'); body.className = 'bubble';
-  el.append(who, body);
+  el.append(who);
+  if(reply.trace && reply.trace.length){              // arena-style visible tool use — live steps strip
+    const steps = document.createElement('div'); steps.className = 'agent-steps';
+    reply.trace.forEach(s => {
+      const sp = document.createElement('span'); sp.className = 'astep';
+      const b = document.createElement('b'); b.textContent = '\u25B8';
+      sp.append(b, document.createTextNode(String(s)));
+      steps.append(sp);
+    });
+    el.append(steps);
+  }
+  el.append(body);
   if(currentChat().id === c.id) box.append(el);  // only show when this chat is on screen
   box.scrollTop = box.scrollHeight;
 
@@ -2604,7 +2680,7 @@ function typeReply(c, reply, pen){
     try{
     if(!document.contains(el)){           // user switched chats while typing
       clearInterval(iv);
-      c.messages.push({ r: 'a', t: reply.text, code: reply.code, parts: reply.parts, asset: reply.asset, m: 'live' });
+      c.messages.push({ r: 'a', t: reply.text, code: reply.code, parts: reply.parts, asset: reply.asset, trace: reply.trace, m: 'live' });
       save(); return;
     }
     if(i < reply.text.length){
@@ -2635,7 +2711,7 @@ function typeReply(c, reply, pen){
       if(reply.asset) el.append(assetEl(reply.asset));
       const sb = speakBtn(reply.text);
       if(sb) el.append(sb);
-      c.messages.push({ r: 'a', t: reply.text, code: reply.code, parts: reply.parts, asset: reply.asset, m: 'live' });
+      c.messages.push({ r: 'a', t: reply.text, code: reply.code, parts: reply.parts, asset: reply.asset, trace: reply.trace, m: 'live' });
       c.ts = now();
       save();
     }
@@ -2845,9 +2921,10 @@ async function askBrain(c, text, atts){
     chip.textContent = d.limit ? 'daily limit' : 'Made by Yug Sunar';   // one brain — no model names shown
     if(d.limit) toast('Daily token limit reached — resets at 00:00 UTC');
     NET.live = true; renderStatus();
-    typeReply(c, Object.assign(splitFence((d.text || '').trim()), { asset: d.asset }), pen);
+    typeReply(c, Object.assign(splitFence((d.text || '').trim()), { asset: d.asset, trace: d.trace }), pen);
     if(d.mograph && d.mograph.code){ try{ window.XR_MG_OPEN(d.mograph); }catch(e){} }  // motion studio opens over the chat
     if(d.videoJob && d.videoJob.tid){ try{ window.XR_VIDEO_POLL(c, d.videoJob.tid); }catch(e){} }  // async render — clip swaps in when ready
+    try{ maybeAutoRun(d.asset); }catch(e){}            // arena mode — the built game/site RUNS the moment it lands
     return;
   }
   chip.textContent = 'offline';

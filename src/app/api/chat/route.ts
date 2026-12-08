@@ -2128,8 +2128,16 @@ export async function POST(req: Request) {
     const trace: string[] = [];
     const agentModel = PL_TEXT_KEY() ? "pl:google/gemini-4-carbon" : PL_FREE;
     let engineOut = agentModel;
+    // each step races the healthiest lanes (keyless fleet + the owner's prime
+    // gateway + the Z.ai brain) instead of riding ONE keyless lane — the old
+    // single-lane walk stalled every step behind that lane's 429 storms and
+    // made the agent read as dead exactly when the free fleet got busy
+    const stepLanes = [...new Set([agentModel, PL_FREE, PRIME_FLASH, GLM_FIRST])].filter(Boolean);
     for (let step = 0; step < MAX_STEPS; step++) {
-      const r = await spendLane(agentModel, sys, chatText, TALLY);
+      const stepWin = await raceChain(stepLanes, sys, chatText, TALLY);
+      const r: ChatResult = stepWin?.text
+        ? { text: stepWin.text, quota: false }
+        : await spendLane(agentModel, sys, chatText, TALLY); // whole race dry — the serial walk decides
       if (r.quota) {
         await new Promise(r2 => setTimeout(r2, 3000));
         const retry = await spendLane(agentModel, sys, chatText, TALLY);
@@ -2153,9 +2161,8 @@ export async function POST(req: Request) {
       }
       const a = parseAction(r.text);
       if (!a) {
-        // final answer delivered
-        const prefix = trace.length ? `Agent · ${trace.join(" → ")}\n\n` : "";
-        return done(await maybeFileAsset({ ok: true, text: prefix + r.text, engine: "xr-code", mode, trace, vision: visionBlock || undefined }));
+        // final answer delivered — the steps render as the client's arena strip
+        return done(await maybeFileAsset({ ok: true, text: r.text, engine: "xr-code", mode, trace, vision: visionBlock || undefined }));
       }
       if (a.action === "search") {
         trace.push(`search "${a.query}"`);
@@ -2251,10 +2258,9 @@ export async function POST(req: Request) {
           },
         ];
         const composed = await spendLane(agentModel, sys, composerMsgs, TALLY);
-        const prefix = trace.length ? `Agent · ${trace.join(" → ")}\n\n` : "";
       return done({
         ok: true,
-        text: prefix + (composed.text || (a.action === "image" ? "Here it is — freshly generated for you." : "Here's your file — ready to download.")),
+        text: composed.text || (a.action === "image" ? "Here it is — freshly generated for you." : "Here's your file — ready to download."),
         engine: "xr-code",
         mode,
         asset: { type: asset.kind || a.action, ...asset, prompt: (a as { prompt: string }).prompt },
@@ -2271,9 +2277,8 @@ export async function POST(req: Request) {
     // budget spent — force the final answer
     chatText.push({ role: "user", content: "TOOL BUDGET REACHED — deliver your final answer NOW, no more tool calls." });
     const last = await spendLane(agentModel, sys, chatText, TALLY);
-    const prefix = trace.length ? `Agent · ${trace.join(" → ")}\n\n` : "";
     if (last.text) {
-      return done(await maybeFileAsset({ ok: true, text: prefix + last.text, engine: "xr-code", mode, trace, vision: visionBlock || undefined }));
+      return done(await maybeFileAsset({ ok: true, text: last.text, engine: "xr-code", mode, trace, vision: visionBlock || undefined }));
     }
     return done({ ok: false, error: "agent ran out of steps — try again" });
   }
