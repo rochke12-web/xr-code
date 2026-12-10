@@ -573,6 +573,41 @@ html:not(.anim-off) .msg{animation-timing-function:cubic-bezier(.22,1,.36,1)}
 .mmenu button.current::before{opacity:1;transform:scaleY(1)}
 .mmenu button small{font-size:10px;color:var(--muted);font-weight:400;font-family:var(--font-mono);letter-spacing:.02em}
 .mmenu .msec{padding:9px 12px 4px;font:600 9.5px var(--font-body);letter-spacing:.14em;text-transform:uppercase;color:var(--faint);border-top:1px solid var(--line-soft);margin-top:4px}
+.mmenu .msub{display:flex;flex-direction:column;max-height:248px;overflow-y:auto;padding:0 6px 8px}
+.mmenu .msub button{padding:8px 10px}
+.mmenu .msub button b{font-size:12px}
+.mmenu .msub button small{font-size:9.5px}
+/* arena duel — two fighters side by side, the vote, the reveal */
+.duel-wrap{display:flex;flex-direction:column;gap:9px;max-width:100%}
+.arena-duel{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.duel-side{border:1px solid var(--line);border-radius:14px;background:var(--bg2);padding:11px 13px;min-width:0;transition:border-color .3s}
+.duel-side.win{border-color:var(--accent);box-shadow:0 0 18px -6px var(--glow)}
+.duel-tag{font:600 9px var(--font-body);letter-spacing:.2em;text-transform:uppercase;color:var(--muted)}
+.duel-name{font:700 11.5px var(--font-head);color:var(--accent-2);margin-top:2px}
+.duel-body{font-size:13.5px;line-height:1.6;white-space:pre-wrap;margin-top:7px;word-break:break-word;overflow-wrap:anywhere}
+.duel-body.warm{opacity:.72;font-style:italic}
+.duel-vote{display:flex;flex-wrap:wrap;gap:7px}
+.duel-vote .vote-btn{
+  border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--text);
+  font:600 11.5px var(--font-body);padding:7px 14px;cursor:pointer;transition:transform .16s var(--spring),border-color .2s,background .2s;
+}
+.duel-vote .vote-btn:hover{border-color:var(--accent-2);transform:translateY(-2px)}
+.duel-vote .vote-btn:active{transform:scale(.94)}
+.duel-vote .vote-btn:disabled{opacity:.45;cursor:default;transform:none}
+.duel-vote .vote-btn.on{border-color:var(--accent);background:var(--accent);color:var(--accent-ink)}
+.duel-verdict{font:600 12px var(--font-mono);color:var(--accent);letter-spacing:.02em}
+@media(max-width:640px){.arena-duel{grid-template-columns:1fr}}
+/* side-by-side fighter pickers */
+.sbs-pick{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:999px;background:var(--panel);padding:5px 6px 5px 13px}
+.sbs-pick label{font:600 9px var(--font-body);letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+.sbs-pick select{
+  border:0;background:var(--bg2);color:var(--text);font:600 11.5px var(--font-body);
+  border-radius:999px;padding:4px 8px;outline:none;max-width:150px;
+}
+.arena-table{width:100%;border-collapse:collapse;font:600 11px var(--font-mono);color:var(--text)}
+.arena-table th{font:600 8.5px var(--font-body);letter-spacing:.14em;text-transform:uppercase;color:var(--faint);text-align:left;padding:5px 8px;border-bottom:1px solid var(--line)}
+.arena-table td{padding:6px 8px;border-bottom:1px solid var(--line-soft)}
+.arena-table tr:first-child td{color:var(--accent)}
 .mmenu button.soon{opacity:.62;cursor:default}
 .mmenu button.soon:hover{background:transparent;transform:none}
 .mmenu button.soon:hover::before{opacity:0;transform:scaleY(.4)}
@@ -974,8 +1009,7 @@ html:not(.anim-off) .gen-media{animation:riseIn .5s var(--spring) both}
 /* the chosen engine breathes — a slow halo pulse on the glow ring */
 html:not(.anim-off) .engine-list button.current{animation:glowBreathe 3.4s ease-in-out infinite}
 @keyframes glowBreathe{0%,100%{box-shadow:0 0 0 1px var(--accent-2),0 0 14px var(--glow)}50%{box-shadow:0 0 0 1px var(--accent-2),0 0 30px var(--glow)}}
-/* mode menu: options cascade in one after another */
-html:not(.anim-off) .mmenu.open button{animation:mm-in .32s var(--spring) backwards}
+/* mode menu: options cascade in one after another */html:not(.anim-off) .mmenu.open button{animation:mm-in .32s var(--spring) backwards}
 html:not(.anim-off) .mmenu.open button:nth-child(2){animation-delay:.06s}
 html:not(.anim-off) .mmenu.open button:nth-child(3){animation-delay:.12s}
 /* the white trail in chat — mirrors the home hero sheen */
@@ -1122,7 +1156,8 @@ html.anim-off *,html.anim-off *::before,html.anim-off *::after{animation-duratio
 :root[data-theme="light"] ::-webkit-scrollbar-thumb{background:rgba(0,0,0,.16)}
 :root[data-theme="light"] ::-webkit-scrollbar-thumb:hover{background:rgba(0,0,0,.34)}
 /* --- XR Flagship Pro: hide the raw engine wall until unlocked --- */
-html:not(.pro) #engineList button[data-model]:not([data-model="auto"]){display:none}
+html:not(.pro):not(.signed) #engineList button[data-model]:not([data-model="auto"]){display:none}
+html:not(.pro):not(.signed) .mmenu .direct-pick{display:none}
 html:not(.pro) #searchEngineList,html:not(.pro) .search-engines-h3{display:none}
 html:not(.pro) .pro-badge{display:none}
 .pro-badge{font-size:9px;letter-spacing:.18em;font-weight:700;color:var(--accent);border:1px solid var(--accent-2);border-radius:999px;padding:3px 10px;vertical-align:middle;margin-left:8px}
@@ -1210,9 +1245,16 @@ a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible{
             </button>
             <div class="mmenu" id="homeModeMenu">
               <button type="button" data-mode="koder"><b>Koder Mode</b><small>code, debug &amp; build — the full developer brain</small></button>
+              <button type="button" data-mode="agent"><b>Agent Mode</b><small>autonomous multi-step worker — searches, runs, builds</small></button>
+              <button type="button" data-mode="battle"><b>Battle</b><small>two anonymous models fight — vote to reveal who won</small></button>
+              <button type="button" data-mode="sbs"><b>Side-by-Side</b><small>pick both fighters yourself, compare, crown the winner</small></button>
               <button type="button" data-mode="image"><b>Image Mode</b><small>text → art — describe it, styles, refine it — painted in seconds</small></button>
               <button type="button" data-mode="video"><b>Video Mode</b><small>text → film — a 5-second clip, optional narration · 3/day free</small></button>
               <button type="button" data-mode="qna"><b>QnA Mode</b><small>sources never shown</small></button>
+              <div class="direct-pick">
+                <div class="msec">Direct Chat — select model</div>
+                <div class="msub" id="homeModelSub"></div>
+              </div>
             </div>
           </div>
           <textarea id="homeInput" rows="1" autocomplete="off" placeholder="What would you like to do?"></textarea>
@@ -1238,12 +1280,20 @@ a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible{
           </button>
           <div class="mmenu" id="chatModeMenu">
             <button type="button" data-mode="koder"><b>Koder Mode</b><small>code, debug &amp; build — the full developer brain</small></button>
+            <button type="button" data-mode="agent"><b>Agent Mode</b><small>autonomous multi-step worker — searches, runs, builds</small></button>
+            <button type="button" data-mode="battle"><b>Battle</b><small>two anonymous models fight — vote to reveal who won</small></button>
+            <button type="button" data-mode="sbs"><b>Side-by-Side</b><small>pick both fighters yourself, compare, crown the winner</small></button>
             <button type="button" data-mode="image"><b>Image Mode</b><small>text → art — describe it, styles, refine it — painted in seconds</small></button>
             <button type="button" data-mode="video"><b>Video Mode</b><small>text → film — a 5-second clip, optional narration · 3/day free</small></button>
             <button type="button" data-mode="qna"><b>QnA Mode</b><small>sources never shown</small></button>
+            <div class="direct-pick">
+              <div class="msec">Direct Chat — select model</div>
+              <div class="msub" id="chatModelSub"></div>
+            </div>
           </div>
         </div>
         <div class="gen-chips" id="genChips" hidden>
+          <div class="chip-row" id="sbsChips" hidden></div>
           <div class="chip-row" id="styleChips"></div>
           <div class="chip-row" id="sizeChips"></div>
           <div class="chip-row" id="photoModelChips" hidden></div>
@@ -1336,6 +1386,12 @@ a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible{
             </div>
           </div>
 
+          <div class="panel" id="arenaPanel">
+            <h3><i class="ic big" data-ic="i-play"></i> Arena Leaderboard</h3>
+            <p class="note">Every Battle and Side-by-Side vote feeds this board — ELO from the community's picks, reset never, $0 forever.</p>
+            <div id="arenaBoard"><span class="au-tag">loading the board…</span></div>
+            <div class="data-row"><button class="mini-btn" id="arenaRefresh" type="button"><i class="ic small" data-ic="i-sync"></i> Refresh board</button></div>
+          </div>
           <div class="panel">
             <h3><i class="ic big" data-ic="i-cloud"></i> Chats &amp; Account</h3>
             <div id="accBox"></div>
@@ -1553,6 +1609,8 @@ window.refreshUserPill = function(){
     .then(d => {
       if(d && d.authenticated) window.__xrMe = d;
       else window.__xrMe = null;
+      document.documentElement.classList.toggle('signed', !!(d && d.authenticated));
+      try{ syncPro(); }catch(e){}                          // engines unlock the moment sign-in is verified
       window.renderUserPill();
     })
     .catch(() => { window.renderUserPill(); });
@@ -1635,7 +1693,9 @@ function defaults(){
     chats: [],
     active: null,
     model: 'auto',             // engine: 'auto' (flagship brain) | 'prime-v1' | 'prime-v1-flash'
-    pro: false,                // XR Flagship subscription — unlocks every engine
+    pro: false,                // XR Flagship subscription — unlocks every engine even before sign-in
+    sbsA: 'auto',              // Side-by-Side: left fighter ('auto' = the arena draws one)
+    sbsB: 'auto',              // Side-by-Side: right fighter
     mode: 'koder',             // 'koder' | 'qna' | 'image'
     imgStyle: 'auto',          // Image mode style preset
     imgSize: '1344x768',       // Image mode canvas ratio (16:9 default)
@@ -1649,11 +1709,11 @@ let S = load() || defaults();
   delete S.zai; delete S.zaiKey;                            // API-key era removed
   delete S.models; delete S.routing; delete S.tokensSaved;  // model options removed
   delete S.startupDone; delete S.gemini; delete S.local;    // leftovers from old versions
-  const CHAT_ENGINES = ['auto','prime-v1','prime-v1-flash','gemini-4-carbon','gemini-4-neon','gemini-4-argon','claude-fable-5','muse-wonder','gpt-6-astra','claude-opus-5.5','claude-opus-4.7','claude-opus-4.6','gpt-6.1-sol','muse-spark-1.2','muse-spark-1.3','kimi-k3.1-pro','gpt-5.6-sol','glm-5.3-flash','glm-5.3','glm-4.6','glm-4.5-flash','grok-4.7','qwen3.8-max','deepseek-v4.1-flash','minimax-m3.1','gemini-3.8-flash','mimo-v2.6-pro','or:auto','or:sonar','or:kimi','or:glm','or:deepseek','or:deepseek-r1','or:llama','or:qwen','or:mistral','or:grok','or:gemini-flash','or:gemini-pro','or:gpt','or:gpt-mini','or:claude','or:haiku'];
+  const CHAT_ENGINES = ['auto','prime-v1','prime-v1-flash','kimi-k2','gemini-4-carbon','gemini-4-neon','gemini-4-argon','claude-fable-5','muse-wonder','gpt-6-astra','claude-opus-5.5','claude-opus-4.7','claude-opus-4.6','gpt-6.1-sol','muse-spark-1.2','muse-spark-1.3','kimi-k3.1-pro','gpt-5.6-sol','glm-5.3-flash','glm-5.3','glm-4.6','glm-4.5-flash','grok-4.7','qwen3.8-max','deepseek-v4.1-flash','minimax-m3.1','gemini-3.8-flash','mimo-v2.6-pro','or:auto','or:sonar','or:kimi','or:glm','or:deepseek','or:deepseek-r1','or:llama','or:qwen','or:mistral','or:grok','or:gemini-flash','or:gemini-pro','or:gpt','or:gpt-mini','or:claude','or:haiku'];
   if(!S.model || CHAT_ENGINES.indexOf(S.model) < 0) S.model = 'auto';  // legacy glm-*/unknown values map to Auto
   if(S.model === 'prime-v1-vision' || S.model === 'prime-vision') S.model = 'auto';  // vision engine option retired
   if(S.mode === 'sight' || S.mode === 'imagine') S.mode = 'image';   // visual modes merged into Image Mode
-  if(S.mode !== 'koder' && S.mode !== 'qna' && S.mode !== 'image' && S.mode !== 'video') S.mode = 'koder';   // four modes: koder | qna | image | video
+  if(S.mode !== 'koder' && S.mode !== 'qna' && S.mode !== 'image' && S.mode !== 'video' && S.mode !== 'agent' && S.mode !== 'battle' && S.mode !== 'sbs') S.mode = 'koder';   // seven modes: koder | agent | battle | sbs | qna | image | video
   if(!['auto','photoreal','anime','cinematic','digital','render3d','watercolor','pixel'].includes(S.imgStyle)) S.imgStyle = 'auto';
   if(!['1024x1024','768x1344','864x1152','1344x768','1152x864'].includes(S.imgSize)) S.imgSize = '1344x768';
   if(!['auto','glm-image','glm-4.5-image','cogview-4'].includes(S.imgModel)) S.imgModel = 'auto'; // photo painter pick — GLM family + Auto (all race by default)
@@ -1890,6 +1950,7 @@ function showView(name){
   syncTabs();
   if(name === 'chat') renderChat();
   else renderChatList();
+  if(name === 'settings') refreshArenaBoard();       // the board is live every time Settings opens
 }
 function syncTabs(){                              // one source of truth for the selected tab
   const wrap = $('#chatSearchWrap');
@@ -2158,7 +2219,7 @@ function startChatRename(c, item){
 }
 
 /* ---------- mode picker — Koder / QnA (the GLM family stays behind it) ---------- */
-const MODES = { image: { n: 'Image', ic: 'i-img' }, video: { n: 'Video', ic: 'i-video' }, koder: { n: 'Koder', ic: 'i-cpu' }, qna: { n: 'QnA', ic: 'i-qna' } };
+const MODES = { image: { n: 'Image', ic: 'i-img' }, video: { n: 'Video', ic: 'i-video' }, koder: { n: 'Koder', ic: 'i-cpu' }, agent: { n: 'Agent', ic: 'i-cpu' }, battle: { n: 'Battle', ic: 'i-play' }, sbs: { n: 'Side-by-Side', ic: 'i-qna' }, qna: { n: 'QnA', ic: 'i-qna' } };
 function renderModel(){
   const md = MODES[S.mode] || MODES.koder;
   $$('.model-pill').forEach(pill => {
@@ -2168,7 +2229,7 @@ function renderModel(){
   $$('#homeModeMenu button[data-mode],#chatModeMenu button[data-mode]').forEach(b => b.classList.toggle('current', b.dataset.mode === S.mode));
   $$('#homeModeMenu button[data-model],#chatModeMenu button[data-model],#engineList button[data-model]').forEach(b => b.classList.toggle('current', b.dataset.model === S.model));
   const chip = $('#chatModelChip');
-  const ENG_LABEL = { 'prime-v1': 'Prime', 'prime-v1-flash': 'Prime Flash', 'gemini-4-carbon': 'Gemini 4 Carbon',
+  const ENG_LABEL = { 'prime-v1': 'Prime', 'prime-v1-flash': 'Prime Flash', 'kimi-k2': 'Kimi K2', 'gemini-4-carbon': 'Gemini 4 Carbon',
     'gemini-4-neon': 'Gemini 4 Neon', 'gemini-4-argon': 'Gemini 4 Argon', 'claude-fable-5': 'Claude Fable 5.2',
     'muse-wonder': 'Muse Wonder', 'gpt-6-astra': 'GPT-6 Astra', 'claude-opus-5.5': 'Claude Opus 5.5',
     'claude-opus-4.7': 'Claude Opus 4.7', 'claude-opus-4.6': 'Claude Opus 4.6', 'gpt-6.1-sol': 'GPT-6.1 Sol',
@@ -2183,7 +2244,8 @@ function renderModel(){
     'or:gemini-flash': 'OR Gemini Flash', 'or:gemini-pro': 'OR Gemini Pro', 'or:gpt': 'OR GPT-4o',
     'or:gpt-mini': 'OR GPT-4o mini', 'or:claude': 'OR Claude Sonnet', 'or:haiku': 'OR Claude Haiku' };
   if(chip) chip.textContent = ENG_LABEL[S.model] || 'Made by Yug Sunar';
-  const gc = $('#genChips'); if(gc) gc.hidden = (S.mode !== 'image' && S.mode !== 'video');
+  const gc = $('#genChips'); if(gc) gc.hidden = (S.mode !== 'image' && S.mode !== 'video' && S.mode !== 'sbs');
+  const sbsRow = $('#sbsChips'); if(sbsRow) sbsRow.hidden = S.mode !== 'sbs';
   // photo AI: the style/model row is hidden — Auto always rides (the painter
   // race + prompt brain pick the best look); the size row stays
   const scRow = $('#styleChips'); if(scRow) scRow.style.display = (S.mode === 'image') ? 'none' : '';
@@ -2193,7 +2255,12 @@ function renderModel(){
   if(szRows) szRows.hidden = S.mode !== 'image';
   if(phRow) phRow.hidden = S.mode !== 'image';
   if(vidRow) vidRow.hidden = S.mode !== 'video';
-  const ci = $('#chatInput'); if(ci) ci.placeholder = S.mode === 'image' ? 'Describe the image to paint… (a follow-up like “make it night” refines the last one)' : S.mode === 'video' ? 'Describe the video to make… (a 5-second clip — add “with narration” for a voice-over)' : 'Message XR Code...';
+  const ci = $('#chatInput'); if(ci) ci.placeholder =
+    S.mode === 'image' ? 'Describe the image to paint… (a follow-up like “make it night” refines the last one)' :
+    S.mode === 'video' ? 'Describe the video to make… (a 5-second clip — add “with narration” for a voice-over)' :
+    S.mode === 'battle' || S.mode === 'sbs' ? 'Ask both fighters anything — one question, two answers, your vote…' :
+    S.mode === 'agent' ? 'Give the agent a task — it plans, searches, runs tools and builds…' :
+    'Message XR Code...';
 }
 /* ---------- Image mode: style + ratio chips ---------- */
 const IMG_STYLES = [ ['auto','Auto'], ['photoreal','Photoreal'], ['anime','Anime'], ['cinematic','Cinematic'], ['digital','Art'], ['render3d','3D'], ['watercolor','Watercolor'], ['pixel','Pixel'] ];
@@ -2258,8 +2325,60 @@ const VIDEO_MODELS = [
   ['ltx-2.5', 'LTX 2.5 Pro'],
   ['kandinsky-6', 'Kandinsky 6 Lite'],
 ];
-function paintChips(){
-  $$('#styleChips .gen-chip').forEach(b => b.classList.toggle('on', (S.imgStyle || 'auto') === b.dataset.v));
+/* ---------- Arena modes: the fighter roster + the pickers ---------- */
+const ARENA_NAMES = {
+  'glm-4.5-flash': 'GLM 4.5 Flash', 'glm-4.6': 'GLM 4.6', 'kimi-k2': 'Kimi K2',
+  'prime-v1': 'Prime', 'prime-v1-flash': 'Prime Flash', 'gemini-4-carbon': 'Gemini 4 Carbon',
+  'gemini-4-neon': 'Gemini 4 Neon', 'claude-fable-5': 'Claude Fable 5.2', 'gpt-6-astra': 'GPT-6 Astra',
+  'claude-opus-5.5': 'Claude Opus 5.5', 'glm-5.3-flash': 'GLM-5.3 Flash', 'glm-5.3': 'GLM-5.3',
+  'kimi-k3.1-pro': 'Kimi K3.1 Pro', 'muse-wonder': 'Muse Wonder', 'qwen3.8-max': 'Qwen 3.8 Max',
+  'grok-4.7': 'Grok 4.7',
+};
+const ARENA_PICKS = [
+  ['auto', 'Auto (the arena draws)'],
+  ['gemini-4-carbon', 'Gemini 4 Carbon'], ['gemini-4-neon', 'Gemini 4 Neon'],
+  ['claude-fable-5', 'Claude Fable 5.2'], ['gpt-6-astra', 'GPT-6 Astra'],
+  ['claude-opus-5.5', 'Claude Opus 5.5'], ['glm-5.3', 'GLM-5.3'],
+  ['glm-4.6', 'GLM 4.6'], ['glm-4.5-flash', 'GLM 4.5 Flash'],
+  ['prime-v1', 'Prime'], ['prime-v1-flash', 'Prime Flash'], ['kimi-k2', 'Kimi K2'],
+  ['kimi-k3.1-pro', 'Kimi K3.1 Pro'], ['muse-wonder', 'Muse Wonder'],
+  ['qwen3.8-max', 'Qwen 3.8 Max'], ['grok-4.7', 'Grok 4.7'],
+];
+function buildModelSubs(){                       // the Direct-Chat model list inside both mode menus
+  ['#homeModelSub', '#chatModelSub'].forEach(sel => {
+    const box = $(sel); if(!box || box.dataset.built) return;
+    box.dataset.built = '1';
+    ARENA_PICKS.forEach(([v, n]) => {
+      const b = document.createElement('button'); b.type = 'button'; b.dataset.model = v;
+      const t = document.createElement('b'); t.textContent = v === 'auto' ? 'Auto — XR flagship' : n;
+      const d = document.createElement('small');
+      d.textContent = v === 'auto' ? 'the hosted brain · always the best default' : 'every message answered by ' + n;
+      b.append(t, d);
+      box.append(b);
+    });
+    const more = document.createElement('button'); more.type = 'button';
+    const mt = document.createElement('b'); mt.textContent = 'Full engine list →';
+    const md = document.createElement('small'); md.textContent = 'Settings → Engine — 30+ models including OpenRouter';
+    more.append(mt, md);
+    more.onclick = (e) => { e.stopPropagation(); closeMenus(); showView('settings'); toast('All engines live in Settings → Engine'); };
+    box.append(more);
+  });
+}
+function buildSbsPicks(){                        // Side-by-Side: the two fighter dropdowns
+  const row = $('#sbsChips');
+  if(!row || row.dataset.built) return;
+  row.dataset.built = '1';
+  [['A', 'sbsA'], ['B', 'sbsB']].forEach(([t, key]) => {
+    const wrap = document.createElement('div'); wrap.className = 'sbs-pick';
+    const lab = document.createElement('label'); lab.textContent = 'Model ' + t;
+    const sel = document.createElement('select');
+    ARENA_PICKS.forEach(([v, n]) => { const o = document.createElement('option'); o.value = v; o.textContent = v === 'auto' ? n : n; sel.append(o); });
+    sel.value = S[key] || 'auto';
+    sel.onchange = () => { S[key] = sel.value; saveSoon(); toast('Model ' + t + ': ' + (sel.value === 'auto' ? 'the arena draws' : (ARENA_NAMES[sel.value] || sel.value))); };
+    wrap.append(lab, sel); row.append(wrap);
+  });
+}
+function paintChips(){  $$('#styleChips .gen-chip').forEach(b => b.classList.toggle('on', (S.imgStyle || 'auto') === b.dataset.v));
   $$('#sizeChips .gen-chip').forEach(b => b.classList.toggle('on', (S.imgSize || '1344x768') === b.dataset.v));
   $$('#photoModelChips .gen-chip').forEach(b => b.classList.toggle('on', (S.imgModel || 'auto') === b.dataset.v));
   $$('#videoModelChips .gen-chip').forEach(b => b.classList.toggle('on', (S.videoModel || 'auto') === b.dataset.v));
@@ -2298,7 +2417,9 @@ function buildGenChips(){
   }
   paintChips();
 }
+buildModelSubs();
 buildGenChips();
+buildSbsPicks();
 function closeMenus(){ $$('.mmenu.open').forEach(m => m.classList.remove('open')); }
 $$('.model-pill').forEach(pill => {
   pill.addEventListener('click', (e) => {
@@ -2322,7 +2443,7 @@ $$('#homeModeMenu button[data-model],#chatModeMenu button[data-model],#engineLis
     e.stopPropagation();
     S.model = b.dataset.model;
     saveSoon(); renderModel(); closeMenus();
-    toast('Engine: ' + ({ 'auto': 'Auto — XR flagship', 'prime-v1': 'Prime', 'prime-v1-flash': 'Prime Flash',
+    toast('Engine: ' + ({ 'auto': 'Auto — XR flagship', 'prime-v1': 'Prime', 'prime-v1-flash': 'Prime Flash', 'kimi-k2': 'Kimi K2',
       'gemini-4-carbon': 'Gemini 4 Carbon', 'gemini-4-neon': 'Gemini 4 Neon', 'gemini-4-argon': 'Gemini 4 Argon',
       'claude-fable-5': 'Claude Fable 5.2', 'muse-wonder': 'Muse Wonder', 'gpt-6-astra': 'GPT-6 Astra',
       'claude-opus-5.5': 'Claude Opus 5.5', 'claude-opus-4.7': 'Claude Opus 4.7', 'claude-opus-4.6': 'Claude Opus 4.6',
@@ -2563,6 +2684,10 @@ function msgEl(m, c){
   const who = document.createElement('span'); who.className = 'who';
   who.textContent = m.r === 'u' ? 'You' : 'XR Code';
   w.append(who);
+  if(m.r === 'a' && m.battle){                       // arena duel — battle / side-by-side card with its vote
+    w.append(duelView(m.battle, () => { c.ts = now(); save(); }));
+    return w;
+  }
   if(m.att && m.att.length){
     const line = document.createElement('div'); line.className = 'att-line';
     m.att.forEach(a => {
@@ -2612,6 +2737,92 @@ function msgEl(m, c){
     if(sb) w.append(sb);
   }
   return w;
+}
+
+/* ---------- arena duel — the battle / side-by-side card, the vote, the reveal ---------- */
+function duelSide(k, def, btl, els){
+  const side = document.createElement('div'); side.className = 'duel-side'; side.dataset.k = k;
+  const tag = document.createElement('div'); tag.className = 'duel-tag'; tag.textContent = def;
+  const name = document.createElement('div'); name.className = 'duel-name'; name.hidden = true;
+  const body = document.createElement('div'); body.className = 'duel-body'; body.textContent = btl[k] || '';
+  if(btl[k + 'Ok'] === false) body.classList.add('warm');
+  side.append(tag, name, body);
+  els[k] = { side, name, body, tag };
+  return side;
+}
+function duelReveal(btl){                            // best-known fighter names (ids → pretty labels)
+  const nameOf = id => ARENA_NAMES[id] || id;
+  return {
+    na: btl.aLabel || (btl.names && nameOf(btl.names.a)) || '',
+    nb: btl.bLabel || (btl.names && nameOf(btl.names.b)) || '',
+  };
+}
+function duelView(btl, onSave){
+  const wrap = document.createElement('div'); wrap.className = 'duel-wrap';
+  const duel = document.createElement('div'); duel.className = 'arena-duel';
+  const els = {};
+  duel.append(duelSide('a', 'Model A', btl, els), duelSide('b', 'Model B', btl, els));
+  const voteRow = document.createElement('div'); voteRow.className = 'duel-vote';
+  const verdict = document.createElement('div'); verdict.className = 'duel-verdict'; verdict.hidden = true;
+  wrap.append(duel, voteRow, verdict);
+  const finish = (vote, na, nb, winK) => {
+    els.a.name.textContent = na; els.b.name.textContent = nb;
+    els.a.name.hidden = !na; els.b.name.hidden = !nb;
+    if(winK === 'a') els.a.side.classList.add('win');
+    if(winK === 'b') els.b.side.classList.add('win');
+    verdict.hidden = false;
+    verdict.textContent = vote === 'tie' ? '🤝 Tie — ' + na + ' and ' + nb + ' split the point.'
+      : vote === 'bad' ? '👎 Both bad — ' + na + ' vs ' + nb + '.'
+      : '🏆 ' + (winK === 'a' ? na : nb) + ' wins the vote';
+  };
+  if(btl.vote){                                      // already voted (restored from history) — verdict only
+    const { na, nb } = duelReveal(btl);
+    finish(btl.vote, na || 'Model A', nb || 'Model B', btl.vote === 'a' || btl.vote === 'b' ? btl.vote : '');
+    return wrap;
+  }
+  const mk = (v, label) => {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'vote-btn'; b.textContent = label;
+    b.onclick = async () => {
+      if(btl.voting) return; btl.voting = true;
+      [...voteRow.children].forEach(x => { x.disabled = true; });
+      b.classList.add('on');
+      let na = '', nb = '';
+      try{
+        const res = await fetch(API_BASE + '/api/arena', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: btl.token, vote: v })
+        });
+        const d = await res.json().catch(() => null);
+        if(d && d.ok){ na = d.aLabel || ''; nb = d.bLabel || ''; if(d.a && d.b) btl.names = { a: d.a, b: d.b }; }
+      }catch(e){ /* network — reveal from what we already know */ }
+      if(!na || !nb){ const r = duelReveal(btl); na = na || r.na; nb = nb || r.nb; }
+      btl.vote = v; btl.aLabel = na; btl.bLabel = nb;
+      finish(v, na || 'Model A', nb || 'Model B', v === 'a' || v === 'b' ? v : '');
+      toast(v === 'a' || v === 'b' ? 'Vote counted — the arena leaderboard updated' : v === 'tie' ? 'Tie recorded' : 'Feedback recorded');
+      if(onSave) onSave();
+    };
+    return b;
+  };
+  voteRow.append(mk('a', '👈 A is better'), mk('tie', '🤝 Tie'), mk('b', '👉 B is better'), mk('bad', '👎 Both bad'));
+  if(btl.mode === 'sbs'){                            // side-by-side — both fighters are known up front
+    const { na, nb } = duelReveal(btl);
+    if(na){ els.a.name.textContent = na + (btl.fell && btl.fell.a ? ' · fallback' : ''); els.a.name.hidden = false; }
+    if(nb){ els.b.name.textContent = nb + (btl.fell && btl.fell.b ? ' · fallback' : ''); els.b.name.hidden = false; }
+  }
+  return wrap;
+}
+function typeBattle(c, reply, pen){
+  const box = $('#msgs');
+  if(pen && pen.parentNode) pen.remove();
+  const el = document.createElement('div'); el.className = 'msg a';
+  const who = document.createElement('span'); who.className = 'who'; who.textContent = 'XR Code';
+  const btl = { mode: reply.mode, a: reply.a, b: reply.b, aOk: reply.aOk, bOk: reply.bOk, token: reply.token, names: reply.names, fell: reply.fell || null, vote: null, aLabel: '', bLabel: '' };
+  const msgRec = { r: 'a', t: '', battle: btl, m: 'live' };
+  c.messages.push(msgRec);                           // the duel persists — vote state rides inside it
+  c.ts = now(); save();
+  el.append(who, duelView(btl, () => { c.ts = now(); save(); }));
+  if(currentChat().id === c.id) box.append(el);
+  box.scrollTop = box.scrollHeight;
 }
 
 /* ---------- sending ---------- */
@@ -2849,6 +3060,36 @@ async function askBrain(c, text, atts){
       sends.slice(0, 8).forEach(s => blocks.push({ type: 'image', source: { type: 'base64', media_type: s.mt || 'image/jpeg', data: s.b64 } }));
       ctx[ctx.length - 1].content = blocks;
     }else ctx[ctx.length - 1].content = last;          // attachments ride along as text notes
+  }
+  if(S.mode === 'battle' || S.mode === 'sbs'){          // ARENA — two models, one question, your vote
+    chip.textContent = 'duel…';
+    body0.innerHTML = '<span class="paint-label">two models are fighting over your question…</span>';
+    let d = null;
+    try{
+      const res = await fetch(API_BASE + '/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: ctx, model: 'auto', mode: S.mode, ...(S.mode === 'sbs' ? { models: [S.sbsA || 'auto', S.sbsB || 'auto'] } : {}) })
+      });
+      d = await res.json().catch(() => null);
+      if(res.status === 401 && d && d.error === 'auth'){
+        chip.textContent = 'Made by Yug Sunar'; pen.remove();
+        window.xrSessionExpired(); return;
+      }
+      if(d && d.usage && window.__xrMe && window.__xrMe.usage){   // battles spend two model calls — keep the pill honest
+        window.__xrMe.usage.used = d.usage.used; window.__xrMe.usage.limit = d.usage.limit;
+        if(window.renderUserPill) window.renderUserPill();
+      }
+    }catch(e){ d = null; }
+    chip.textContent = 'Made by Yug Sunar';
+    if(d && d.ok && d.arena && d.a && d.b){
+      NET.live = true; renderStatus();
+      typeBattle(c, { mode: d.mode || S.mode, a: d.a.t, b: d.b.t, aOk: d.aOk !== false, bOk: d.bOk !== false, token: d.token, names: d.names || null }, pen);
+      return;
+    }
+    pen.remove();
+    typeReply(c, splitFence((d && d.text) || 'The arena is warming up right now — send the same message again in a moment.'), null);
+    return;
   }
   chip.textContent = 'thinking…';
   const call = () => fetch(API_BASE + '/api/chat', {
@@ -3576,12 +3817,40 @@ function syncPro(){
   document.documentElement.classList.toggle('pro', pro);
   const card = $('#proCard'); if(card) card.hidden = pro;
   const badge = $('#proBadge'); if(badge) badge.hidden = !pro;
-  if(!pro && S.model !== 'auto' && S.model !== 'glm-4.6' && S.model !== 'glm-4.5-flash'){
-    S.model = 'auto'; save();               // a premium engine picked before — falls back to the free fleet
+  // engines unlock with SIGN-IN (user directive: "it should link with models
+  // because we have logged in through google account") — the paid Pro flag
+  // only adds the badge now. Signed-out visitors keep the free fleet only.
+  if(!pro && !document.documentElement.classList.contains('signed') && S.model !== 'auto' && S.model !== 'glm-4.6' && S.model !== 'glm-4.5-flash'){
+    S.model = 'auto'; save();               // a premium engine picked before sign-in — falls back to the free fleet
   }
 }
 /* redeem UI returns the day payments go live — PRO_CODES + syncPro are ready for it */
 syncPro();
+/* ---------- Arena Leaderboard — live ELO from the community's votes ---------- */
+function renderArenaBoard(rows){
+  const box = $('#arenaBoard'); if(!box) return;
+  if(!rows || !rows.length){ box.innerHTML = '<span class="au-tag">No votes yet — open Battle mode and crown the first winner.</span>'; return; }
+  const t = document.createElement('table'); t.className = 'arena-table';
+  const head = document.createElement('tr');
+  ['#', 'Model', 'ELO', 'Battles', 'W/L/T'].forEach(h => { const th = document.createElement('th'); th.textContent = h; head.append(th); });
+  t.append(head);
+  rows.slice(0, 12).forEach((r, i) => {
+    const tr = document.createElement('tr');
+    [String(i + 1), r.label || r.model, String(Math.round(r.elo)), String(r.battles), (r.wins || 0) + '/' + (r.losses || 0) + '/' + (r.ties || 0)].forEach(v => {
+      const td = document.createElement('td'); td.textContent = v; tr.append(td);
+    });
+    t.append(tr);
+  });
+  box.innerHTML = ''; box.append(t);
+}
+async function refreshArenaBoard(){
+  try{
+    const r = await fetch(API_BASE + '/api/arena', { cache: 'no-store' });
+    const d = await r.json().catch(() => null);
+    renderArenaBoard(d && d.ok ? d.board : null);
+  }catch(e){ renderArenaBoard(null); }
+}
+$('#arenaRefresh').onclick = () => refreshArenaBoard();
 $('#googleSignOut').onclick = () => window.parent.postMessage({ type: 'xr-google-signout' }, window.location.origin);
 $('#exportBtn').onclick = exportChats;
 $('#clearBtn').onclick = clearAll;

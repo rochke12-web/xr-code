@@ -15,6 +15,7 @@ import { reserveDailyMessage } from "../../../lib/daily-message-policy.mjs";
 import { XR_SECRETS } from "../../../lib/xrsecrets";
 import { startVideoGen } from "../../../lib/videogen";
 import { storyBrainStart, MIRROR_BASE } from "../../../lib/video-brain";
+import { arenaEncode, BATTLE_POOL } from "../../../lib/arena-token";
 
 // the story-brain lane — the bhul-bill pipeline films first (plan → write →
 // render → QA): a real multi-scene film from the prompt, $0. On the mirror it
@@ -258,6 +259,21 @@ const SYSTEM_AGENT =
   "(no `Ran: …` lines, no step summaries) in the final answer. Start straight with the polished result itself. " +
   "• If tools are exhausted or unnecessary, answer directly from your own knowledge. " +
   "• Never mention JSON syntax, engines or infrastructure in the final answer — the run log and result only. " +
+  DEPTH_RULES +
+  IDENTITY_LOCK;
+
+// ---- BATTLE / SIDE-BY-SIDE — the LMArena mode suite ----
+// Both comparison modes ask TWO models the same question in parallel and let
+// the user vote. Battle keeps the fighters anonymous (Model A / Model B) until
+// the vote — the identity rides an opaque token that only /api/arena can open.
+// No tools, no search, no file factories: a battle is a pure model-vs-model
+// answer so the vote measures the MODELS, not the tooling around them.
+const SYSTEM_BATTLE =
+  "You are XR Code, the AI of the XR-Code app by Yug Sunar. " +
+  "This answer is being compared head-to-head against another AI in an arena vote. " +
+  "Answer directly and completely: lead with the result, give real substance " +
+  "(working code, exact facts, concrete steps), keep it tight — no filler, " +
+  "no meta-commentary about the comparison, no mention of engines, models or infrastructure. " +
   DEPTH_RULES +
   IDENTITY_LOCK;
 
@@ -1727,7 +1743,7 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-  let body: { messages?: RawMsg[]; model?: string; mode?: string } | null = null;
+  let body: { messages?: RawMsg[]; model?: string; mode?: string; models?: unknown[] } | null = null;
   try {
     body = await req.json();
   } catch {
@@ -1937,7 +1953,77 @@ export async function POST(req: Request) {
   let lastSearch: SearchItem[] = []; // canonical search items for the final Sources list
   let qnaFwdErr = ""; // why tier 1 (exact google.com paste) missed — surfaced in the reply
   const modeRaw = typeof body?.mode === "string" ? body.mode.trim().toLowerCase() : "";
-  const mode = modeRaw === "qna" || modeRaw === "sight" || modeRaw === "agent" ? modeRaw : "koder";
+  const mode =
+    modeRaw === "qna" || modeRaw === "sight" || modeRaw === "agent" || modeRaw === "battle" || modeRaw === "sbs"
+      ? modeRaw
+      : "koder";
+  // ---- ARENA MODES — battle & side-by-side (LMArena logic) ----
+  // Two models answer the SAME conversation in parallel; the client renders
+  // both and collects the vote. Battle = server draws the fighters (anonymous);
+  // side-by-side = the user's picks (with 'auto' meaning "draw for me").
+  // The winner reveal rides /api/arena: battle fighters' names travel inside
+  // the opaque token, sbs names ship in the clear.
+  if (mode === "battle" || mode === "sbs") {
+    const draw = () => {
+      const pool = [...BATTLE_POOL];
+      const i = Math.floor(Math.random() * pool.length);
+      const [a] = pool.splice(i, 1);
+      const b = pool[Math.floor(Math.random() * pool.length)];
+      return [a, b];
+    };
+    const picked = Array.isArray(body?.models)
+      ? (body!.models as unknown[]).filter((m): m is string => typeof m === "string" && !!m.trim()).map(m => m.trim())
+      : [];
+    const askArena = (w: string, other: string) =>
+      raceChain(
+        [w, ...BATTLE_POOL.filter(m => m !== w && m !== other)],
+        SYSTEM_BATTLE,
+        safe.slice(-6),
+        TALLY
+      );
+    let [wA, wB] = mode === "sbs" ? [picked[0] || "", picked[1] || ""] : draw();
+    // user picks may collide or be 'auto' — resolve to two distinct real fighters
+    if (!wA || !wB || wA === wB) [wA, wB] = draw();
+    const [ra, rb] = await Promise.all([askArena(wA, wB), askArena(wB, wA)]);
+    // the reveal names what ACTUALLY answered (a dead pick's fallback rides in)
+    let realA = ra?.engine || wA;
+    let realB = rb?.engine || wB;
+    // both fallback chains converged on ONE model → rerun side B without it so
+    // a battle never shows the same fighter on both sides (unless the host has
+    // only that one lane alive, where the retry converges again and we proceed)
+    if (ra && rb && realA === realB) {
+      const rb2 = await raceChain(
+        BATTLE_POOL.filter(m => m !== realA),
+        SYSTEM_BATTLE,
+        safe.slice(-6),
+        TALLY
+      );
+      if (rb2 && rb2.engine !== realA) {
+        realB = rb2.engine;
+        (rb as { text: string }).text = rb2.text;
+      }
+    }
+    const warmup = "This fighter is warming up right now — send the same message again in a minute and both sides will answer.";
+    const token = arenaEncode({ a: realA, b: realB, ts: Date.now() });
+    return done({
+      ok: true,
+      arena: true,
+      mode,
+      a: { t: ra?.text || warmup },
+      b: { t: rb?.text || warmup },
+      aOk: !!ra,
+      bOk: !!rb,
+      // honesty: when a user-picked fighter was down and a fallback answered,
+      // the client marks the name — a swapped pick is never silent
+      fell: {
+        a: mode === "sbs" && !!picked[0] && picked[0] !== "auto" && realA !== picked[0],
+        b: mode === "sbs" && !!picked[1] && picked[1] !== "auto" && realB !== picked[1],
+      },
+      token,
+      ...(mode === "sbs" ? { names: { a: realA, b: realB } } : {}),
+      usageNote: "a battle spends two model calls",
+    });
+  }
   // file asks are LONG generations — give them a bigger window + lane cap,
   // still inside Vercel's 60s function kill (default stays 45s / 25s)
   // ---- koder file-job gate (mirror side of the relay) ----
