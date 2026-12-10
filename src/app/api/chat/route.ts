@@ -1870,7 +1870,11 @@ export async function POST(req: Request) {
           new Promise<null>(r => setTimeout(() => { relayErr = "body timeout 3s"; r(null); }, 3000)),
         ]).catch(() => null)
       : null;
-    if (mj?.ok && typeof mj.text === "string" && mj.text.trim()) {
+    // arena battles/side-by-sides carry their answers in a.t / b.t — no
+    // top-level text. They ARE finished replies: hand them straight back
+    // (the mirror ran the REAL fight — its lanes, its vote capsule), never
+    // re-run the walk on Vercel's thinner egress.
+    if (mj?.ok && ((typeof mj.text === "string" && mj.text.trim()) || (mj as { arena?: unknown }).arena === true)) {
       await harvestMirrorAssets(mj);
       return NextResponse.json({ ...mj, via: "mirror" });
     }
@@ -1964,6 +1968,7 @@ export async function POST(req: Request) {
   // The winner reveal rides /api/arena: battle fighters' names travel inside
   // the opaque token, sbs names ship in the clear.
   if (mode === "battle" || mode === "sbs") {
+    try {
     const draw = () => {
       const pool = [...BATTLE_POOL];
       const i = Math.floor(Math.random() * pool.length);
@@ -2023,6 +2028,20 @@ export async function POST(req: Request) {
       ...(mode === "sbs" ? { names: { a: realA, b: realB } } : {}),
       usageNote: "a battle spends two model calls",
     });
+    } catch (e) {
+      // an arena ask NEVER 500s — a lane crash answers as a calm warmup side
+      console.error("[chat] arena walk failed:", String((e as Error)?.message || e).slice(0, 200));
+      return done({
+        ok: true,
+        arena: true,
+        mode,
+        a: { t: "The arena is warming up right now — send the same message again in a moment and both fighters will answer." },
+        b: { t: "The arena is warming up right now — send the same message again in a moment and both fighters will answer." },
+        aOk: false,
+        bOk: false,
+        token: arenaEncode({ a: "warmup", b: "warmup", ts: Date.now() }),
+      });
+    }
   }
   // file asks are LONG generations — give them a bigger window + lane cap,
   // still inside Vercel's 60s function kill (default stays 45s / 25s)
