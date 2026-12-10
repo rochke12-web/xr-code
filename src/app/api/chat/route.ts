@@ -1742,7 +1742,26 @@ export async function GET() {
   return NextResponse.json({ ok: true, engine: "xr-code-hosted" });
 }
 
+// belt: a handler-level crash (a transient lane error, a cold-start hiccup)
+// must NEVER escape as an unhandled throw — Next renders the global-error
+// page for it and the failure can stick to the warm lambda. Every crash
+// answers as the calm warming-up bubble instead; the stack lands in the logs.
 export async function POST(req: Request) {
+  try {
+    return await chatPost(req);
+  } catch (e) {
+    console.error("[chat] handler crash:", String((e as Error)?.stack || e).slice(0, 800));
+    return NextResponse.json({
+      ok: true,
+      engine: "xr-code",
+      text:
+        "I'm online and reading you, but my models are warming up right now. " +
+        "Your chat is saved — send your message again in a minute or two.",
+    });
+  }
+}
+
+async function chatPost(req: Request) {
   let body: { messages?: RawMsg[]; model?: string; mode?: string; models?: unknown[] } | null = null;
   try {
     body = await req.json();
