@@ -2119,6 +2119,15 @@ async function chatPost(req: Request) {
     LONG_LANE_CAP = KJOB ? 90_000 : 44_000;
     FILE_MODE = true;
   }
+  // agent build asks get the same room: a snake game is 6-12k tokens of JSON
+  // directive, and the default 45s window with 4096-token lanes truncated
+  // exactly those builds — the file JSON arrived cut, parseAction bounced it,
+  // and the walk ended in raw JSON or an outage bubble
+  if (mode === "agent" && needsJob(lastUserText)) {
+    REQ_END = Date.now() + 56_000;
+    LONG_LANE_CAP = 52_000;
+    FILE_MODE = true;
+  }
   let sys =
     (mode === "qna" ? SYSTEM_QNA : mode === "sight" ? SYSTEM_SIGHT : mode === "agent" ? SYSTEM_AGENT : SYSTEM_KODER) +
     TOOL_RULES +
@@ -2252,38 +2261,67 @@ async function chatPost(req: Request) {
     const agentModel = PL_TEXT_KEY() ? "pl:google/gemini-4-carbon" : PL_FREE;
     let engineOut = agentModel;
     // each step races the healthiest lanes (keyless fleet + the owner's prime
-    // gateway + the Z.ai brain) instead of riding ONE keyless lane — the old
-    // single-lane walk stalled every step behind that lane's 429 storms and
-    // made the agent read as dead exactly when the free fleet got busy
-    const stepLanes = [...new Set([agentModel, PL_FREE, PRIME_FLASH, GLM_FIRST])].filter(Boolean);
+    // gateway — BOTH prime tiers — + the Z.ai brain) instead of riding ONE
+    // keyless lane — the old single-lane walk stalled every step behind that
+    // lane's 429 storms and made the agent read as dead exactly when the free
+    // fleet got busy
+    const stepLanes = [...new Set([agentModel, PL_FREE, PRIME_FLAG, PRIME_FLASH, GLM_FIRST])].filter(Boolean);
     for (let step = 0; step < MAX_STEPS; step++) {
-      const stepWin = await raceChain(stepLanes, sys, chatText, TALLY);
-      const r: ChatResult = stepWin?.text
-        ? { text: stepWin.text, quota: false }
-        : await spendLane(agentModel, sys, chatText, TALLY); // whole race dry — the serial walk decides
+      // storm settle — one dry sweep no longer cascades into the outage bubble:
+      // every bucket here (z.ai gateway, keyless fleet, prime) refills within
+      // seconds, so the step re-races after settle beats until the window
+      // closes; only a drought that survives all sweeps reaches the branches
+      // below (quota rescue / honest outage)
+      let r: ChatResult = { text: null, quota: false };
+      for (let sweep = 0; sweep < 3; sweep++) {
+        if (sweep) await new Promise(r2 => setTimeout(r2, sweep === 1 ? 4000 : 7000));
+        if (leftMs() < 12_000) break;
+        const stepWin = await raceChain(stepLanes, sys, chatText, TALLY);
+        if (stepWin?.text) { r = { text: stepWin.text, quota: false }; break; }
+        const solo = await spendLane(agentModel, sys, chatText, TALLY);
+        if (solo.text && !solo.quota) { r = solo; break; }
+        if (sweep === 2) r = solo; // last sweep — the branches below decide
+      }
       if (r.quota) {
         await new Promise(r2 => setTimeout(r2, 3000));
         const retry = await spendLane(agentModel, sys, chatText, TALLY);
         if (retry.text) {
-          return done({ ok: true, text: retry.text, engine: "xr-code", mode, vision: visionBlock || undefined });
+          return done({ ok: true, text: retry.text, engine: "xr-code", mode, trace, vision: visionBlock || undefined });
         }
         // quota storm — race the other free lanes; first live one wins outright
-        const fr = await raceChain([PL_FREE, PRIME_FLASH, GLM_FIRST], sys, chatText, TALLY);
+        const fr = await raceChain([PL_FREE, PRIME_FLAG, PRIME_FLASH, GLM_FIRST], sys, chatText, TALLY);
         if (fr) {
-          return done({ ok: true, text: fr.text, engine: "xr-code", mode, vision: visionBlock || undefined });
+          return done({ ok: true, text: fr.text, engine: "xr-code", mode, trace, vision: visionBlock || undefined });
         }
-        return done({ ok: true, text: outageReply(mode), engine: "xr-code", mode, vision: visionBlock || undefined });
+        return done({ ok: true, text: outageReply(mode), engine: "xr-code", mode, trace, vision: visionBlock || undefined });
       }
       if (!r.text) {
         // one rescue on the quick model, then give up honestly
         const rescue = await spendLane(GLM_FIRST, sys, chatText, TALLY);
         if (rescue.text) {
-          return done({ ok: true, text: rescue.text, engine: "xr-code", mode, vision: visionBlock || undefined });
+          return done({ ok: true, text: rescue.text, engine: "xr-code", mode, trace, vision: visionBlock || undefined });
         }
-        return done({ ok: true, text: outageReply(mode), engine: "xr-code", mode, vision: visionBlock || undefined });
+        return done({ ok: true, text: outageReply(mode), engine: "xr-code", mode, trace, vision: visionBlock || undefined });
       }
       const a = parseAction(r.text);
       if (!a) {
+        // truncation belt: a cut-off file directive (token ceiling mid-JSON)
+        // used to fall through here and land as raw JSON in the chat. One
+        // repair round re-asks for the complete directive before any final
+        // answer is accepted.
+        const looksCut = /^\s*\{\s*"action"\s*:\s*"(file|zip|xlsx|pptx|android|pwa|exe|dll)"/.test(r.text) && !/\}\s*\s*$/.test(r.text.trim());
+        if (looksCut && step < MAX_STEPS - 1) {
+          trace.push("repair — directive was cut");
+          chatText.push({ role: "assistant", content: r.text.slice(0, 400) });
+          chatText.push({
+            role: "user",
+            content:
+              "TOOL RESULT — your last reply was cut off mid-JSON (token ceiling). " +
+              "Re-send the COMPLETE directive as ONE message. If it is too big, split the work: " +
+              "first emit the file directive with the most important file only, then continue in the next step.",
+          });
+          continue;
+        }
         // final answer delivered — the steps render as the client's arena strip,
         // so a model-written `Ran: …` echo line is stripped (belt for the prompt)
         const finalText = r.text.replace(/^\s*Ran:[^\n]*\n?/i, "").trim() || r.text;
@@ -2382,10 +2420,12 @@ async function chatPost(req: Request) {
               "Never mention JSON, tools, URLs or engines.",
           },
         ];
-        const composed = await spendLane(agentModel, sys, composerMsgs, TALLY);
+        // one friendly presenting line — raced like every other agent step so
+        // a single dry lane never degrades to the generic fallback sentence
+        const composed = await raceChain(stepLanes, sys, composerMsgs, TALLY);
       return done({
         ok: true,
-        text: composed.text || (a.action === "image" ? "Here it is — freshly generated for you." : "Here's your file — ready to download."),
+        text: (composed && composed.text) || (a.action === "image" ? "Here it is — freshly generated for you." : "Here's your file — ready to download."),
         engine: "xr-code",
         mode,
         asset: { type: asset.kind || a.action, ...asset, prompt: (a as { prompt: string }).prompt },

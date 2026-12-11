@@ -559,6 +559,9 @@ html:not(.anim-off) .msg{animation-timing-function:cubic-bezier(.22,1,.36,1)}
   box-shadow:0 22px 60px rgba(0,0,0,.5);
   transform-origin:bottom left;
 }
+.mmenu.dn{bottom:auto;top:calc(100% + 10px);transform-origin:top left}
+.mmenu.align-r{left:auto;right:0;transform-origin:bottom right}
+.mmenu.align-r.dn{transform-origin:top right}
 .mmenu.open{display:flex;animation:mm-in .28s var(--spring) backwards}
 @keyframes mm-in{from{opacity:0;transform:translateY(8px) scale(.96)}to{opacity:1;transform:none}}
 .mmenu button{display:flex;flex-direction:column;align-items:flex-start;gap:1px;width:100%;text-align:left;padding:10px 12px;border-radius:10px;font-size:12.5px;font-weight:600;color:var(--text);transition:background .16s,transform .18s;position:relative}
@@ -613,6 +616,9 @@ html:not(.anim-off) .msg{animation-timing-function:cubic-bezier(.22,1,.36,1)}
 .mmenu button.soon:hover::before{opacity:0;transform:scaleY(.4)}
 .mmenu .tag{display:inline-block;vertical-align:2px;margin-left:8px;font:700 8.5px var(--font-body);letter-spacing:.12em;text-transform:uppercase;color:var(--accent);border:1px solid var(--accent);border-radius:99px;padding:1px 8px}
 @media(max-width:640px){.model-pill .mp-n{display:none}.model-pill{padding:0 13px}}
+.model-pill.chip-pill{max-width:190px}
+.model-pill.chip-pill .mp-n{display:inline-block;max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:640px){.model-pill.chip-pill .mp-n{display:inline-block;max-width:92px}}
 
 /* ============================================================
    CHAT VIEW
@@ -1158,6 +1164,7 @@ html.anim-off *,html.anim-off *::before,html.anim-off *::after{animation-duratio
 /* --- XR Flagship Pro: hide the raw engine wall until unlocked --- */
 html:not(.pro):not(.signed) #engineList button[data-model]:not([data-model="auto"]){display:none}
 html:not(.pro):not(.signed) .mmenu .direct-pick{display:none}
+html:not(.pro):not(.signed) .mmenu .msub button[data-model]:not([data-model="auto"]){display:none}
 html:not(.pro) #searchEngineList,html:not(.pro) .search-engines-h3{display:none}
 html:not(.pro) .pro-badge{display:none}
 .pro-badge{font-size:9px;letter-spacing:.18em;font-weight:700;color:var(--accent);border:1px solid var(--accent-2);border-radius:999px;padding:3px 10px;vertical-align:middle;margin-left:8px}
@@ -1258,6 +1265,15 @@ a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible{
             </div>
           </div>
           <textarea id="homeInput" rows="1" autocomplete="off" placeholder="What would you like to do?"></textarea>
+          <div class="mwrap">
+            <button class="model-pill chip-pill" id="homeModelChipBtn" type="button" title="Choose model">
+              <i class="ic small" data-ic="i-cpu"></i><span class="mp-n">Auto</span><i class="ic small" data-ic="i-chevd"></i>
+            </button>
+            <div class="mmenu align-r" id="homeModelMenu">
+              <div class="msec">Models — direct chat</div>
+              <div class="msub" id="homeModelChipList"></div>
+            </div>
+          </div>
           <button class="file-btn" id="byokBtnHome" type="button" title="Your API key (BYOK)"><i class="ic" data-ic="i-key"></i></button>
           <button class="send-btn" type="submit" title="Send"><i class="ic" data-ic="i-chev"></i></button>
         </form>
@@ -1300,6 +1316,15 @@ a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible{
           <div class="chip-row" id="videoModelChips" hidden></div>
         </div>
         <textarea id="chatInput" rows="1" autocomplete="off" placeholder="Message XR Code..."></textarea>
+        <div class="mwrap">
+          <button class="model-pill chip-pill" id="chatModelChipBtn" type="button" title="Choose model">
+            <i class="ic small" data-ic="i-cpu"></i><span class="mp-n">Auto</span><i class="ic small" data-ic="i-chevd"></i>
+          </button>
+          <div class="mmenu align-r" id="chatModelMenu">
+            <div class="msec">Models — direct chat</div>
+            <div class="msub" id="chatModelChipList"></div>
+          </div>
+        </div>
         <button class="file-btn" id="byokBtn" type="button" title="Your API key (BYOK)"><i class="ic" data-ic="i-key"></i></button>
         <button class="send-btn" type="submit" title="Send"><i class="ic" data-ic="i-send"></i></button>
       </form>
@@ -2222,12 +2247,12 @@ function startChatRename(c, item){
 const MODES = { image: { n: 'Image', ic: 'i-img' }, video: { n: 'Video', ic: 'i-video' }, koder: { n: 'Koder', ic: 'i-cpu' }, agent: { n: 'Agent', ic: 'i-cpu' }, battle: { n: 'Battle', ic: 'i-play' }, sbs: { n: 'Side-by-Side', ic: 'i-qna' }, qna: { n: 'QnA', ic: 'i-qna' } };
 function renderModel(){
   const md = MODES[S.mode] || MODES.koder;
-  $$('.model-pill').forEach(pill => {
+  $$('.model-pill:not(.chip-pill)').forEach(pill => {
     const n = pill.querySelector('.mp-n'); if(n) n.textContent = md.n;
     const use = pill.querySelector('svg.ic use'); if(use) use.setAttribute('href', '#' + md.ic);
   });
   $$('#homeModeMenu button[data-mode],#chatModeMenu button[data-mode]').forEach(b => b.classList.toggle('current', b.dataset.mode === S.mode));
-  $$('#homeModeMenu button[data-model],#chatModeMenu button[data-model],#engineList button[data-model]').forEach(b => b.classList.toggle('current', b.dataset.model === S.model));
+  $$('#homeModeMenu button[data-model],#chatModeMenu button[data-model],#homeModelChipList button[data-model],#chatModelChipList button[data-model],#engineList button[data-model]').forEach(b => b.classList.toggle('current', b.dataset.model === S.model));
   const chip = $('#chatModelChip');
   const ENG_LABEL = { 'prime-v1': 'Prime', 'prime-v1-flash': 'Prime Flash', 'kimi-k2': 'Kimi K2', 'gemini-4-carbon': 'Gemini 4 Carbon',
     'gemini-4-neon': 'Gemini 4 Neon', 'gemini-4-argon': 'Gemini 4 Argon', 'claude-fable-5': 'Claude Fable 5.2',
@@ -2244,6 +2269,7 @@ function renderModel(){
     'or:gemini-flash': 'OR Gemini Flash', 'or:gemini-pro': 'OR Gemini Pro', 'or:gpt': 'OR GPT-4o',
     'or:gpt-mini': 'OR GPT-4o mini', 'or:claude': 'OR Claude Sonnet', 'or:haiku': 'OR Claude Haiku' };
   if(chip) chip.textContent = ENG_LABEL[S.model] || 'Made by Yug Sunar';
+  $$('.chip-pill .mp-n').forEach(n => { n.textContent = ENG_LABEL[S.model] || (S.model === 'auto' ? 'Auto' : S.model); });
   const gc = $('#genChips'); if(gc) gc.hidden = (S.mode !== 'image' && S.mode !== 'video' && S.mode !== 'sbs');
   const sbsRow = $('#sbsChips'); if(sbsRow) sbsRow.hidden = S.mode !== 'sbs';
   // photo AI: the style/model row is hidden — Auto always rides (the painter
@@ -2344,8 +2370,8 @@ const ARENA_PICKS = [
   ['kimi-k3.1-pro', 'Kimi K3.1 Pro'], ['muse-wonder', 'Muse Wonder'],
   ['qwen3.8-max', 'Qwen 3.8 Max'], ['grok-4.7', 'Grok 4.7'],
 ];
-function buildModelSubs(){                       // the Direct-Chat model list inside both mode menus
-  ['#homeModelSub', '#chatModelSub'].forEach(sel => {
+function buildModelSubs(){                       // the Direct-Chat model list inside both mode menus + the composer model chips
+  ['#homeModelSub', '#chatModelSub', '#homeModelChipList', '#chatModelChipList'].forEach(sel => {
     const box = $(sel); if(!box || box.dataset.built) return;
     box.dataset.built = '1';
     ARENA_PICKS.forEach(([v, n]) => {
@@ -2420,14 +2446,22 @@ function buildGenChips(){
 buildModelSubs();
 buildGenChips();
 buildSbsPicks();
-function closeMenus(){ $$('.mmenu.open').forEach(m => m.classList.remove('open')); }
+function closeMenus(){ $$('.mmenu.open').forEach(m => { m.classList.remove('open'); m.style.maxHeight = ''; }); }
 $$('.model-pill').forEach(pill => {
   pill.addEventListener('click', (e) => {
     e.stopPropagation();
     const m = pill.parentElement.querySelector('.mmenu');
     const was = m.classList.contains('open');
     closeMenus();
-    if(!was) m.classList.add('open');
+    if(was) return;
+    // viewport clamp — the menu never clips off-screen (the phone glitch):
+    // open upward when there is room, flip downward when the composer sits low
+    const r = pill.getBoundingClientRect();
+    const up = r.top - 14, down = window.innerHeight - r.bottom - 14;
+    m.classList.remove('dn');
+    if(up < 260 && down > up){ m.classList.add('dn'); m.style.maxHeight = Math.max(220, down) + 'px'; }
+    else m.style.maxHeight = Math.max(220, Math.min(window.innerHeight * 0.62, up)) + 'px';
+    m.classList.add('open');
   });
 });
 $$('#homeModeMenu button[data-mode],#chatModeMenu button[data-mode]').forEach(b => {
@@ -2438,7 +2472,7 @@ $$('#homeModeMenu button[data-mode],#chatModeMenu button[data-mode]').forEach(b 
     toast('Mode: ' + (MODES[S.mode] || MODES.koder).n);
   });
 });
-$$('#homeModeMenu button[data-model],#chatModeMenu button[data-model],#engineList button[data-model]').forEach(b => {
+$$('#homeModeMenu button[data-model],#chatModeMenu button[data-model],#homeModelChipList button[data-model],#chatModelChipList button[data-model],#engineList button[data-model]').forEach(b => {
   b.addEventListener('click', (e) => {
     e.stopPropagation();
     S.model = b.dataset.model;
