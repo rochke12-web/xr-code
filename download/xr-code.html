@@ -1165,6 +1165,9 @@ html.anim-off *,html.anim-off *::before,html.anim-off *::after{animation-duratio
 html:not(.pro):not(.signed) #engineList button[data-model]:not([data-model="auto"]){display:none}
 html:not(.pro):not(.signed) .mmenu .direct-pick{display:none}
 html:not(.pro):not(.signed) .mmenu .msub button[data-model]:not([data-model="auto"]){display:none}
+html:not(.pro):not(.signed) .mmenu .msec{display:none}
+.mmenu .msub .rk{display:inline-block;margin-right:5px;padding:0 4px;border:1px solid var(--line);border-radius:5px;font:600 8.5px var(--font-mono);letter-spacing:.04em;color:var(--muted);vertical-align:1px}
+.mmenu .msub button.current .rk{color:var(--accent);border-color:var(--accent-2)}
 html:not(.pro) #searchEngineList,html:not(.pro) .search-engines-h3{display:none}
 html:not(.pro) .pro-badge{display:none}
 .pro-badge{font-size:9px;letter-spacing:.18em;font-weight:700;color:var(--accent);border:1px solid var(--accent-2);border-radius:999px;padding:3px 10px;vertical-align:middle;margin-left:8px}
@@ -1741,7 +1744,7 @@ let S = load() || defaults();
   if(S.mode !== 'koder' && S.mode !== 'qna' && S.mode !== 'image' && S.mode !== 'video' && S.mode !== 'agent' && S.mode !== 'battle' && S.mode !== 'sbs') S.mode = 'koder';   // seven modes: koder | agent | battle | sbs | qna | image | video
   if(!['auto','photoreal','anime','cinematic','digital','render3d','watercolor','pixel'].includes(S.imgStyle)) S.imgStyle = 'auto';
   if(!['1024x1024','768x1344','864x1152','1344x768','1152x864'].includes(S.imgSize)) S.imgSize = '1344x768';
-  if(!['auto','glm-image','glm-4.5-image','cogview-4'].includes(S.imgModel)) S.imgModel = 'auto'; // photo painter pick — GLM family + Auto (all race by default)
+  if(!['auto','glm-image','glm-4.5-image','cogview-4','gemini-3-pro-image-preview','seedream-5.0-pro','qwen-image-2.1-pro','ideogram-4.5','uni-1.1-max','krea-3-high','qwen-image-3','seedream-5.9-lite','wan-2.7-image'].includes(S.imgModel)) S.imgModel = 'auto'; // photo painter pick — the verified arena pool leads the race
   if(!['auto','gemini-omni-1.2-flash','gemini-omni-1.1-flash','grok-imagine-1.5','seedance-2.0','seedance-2.5','wan-3.0','flux-3-video','minimax-h3','happyhorse-1.0','kling-v3-pro','veo-3.1-fast','grok-imagine','wan-2.7','wan-2.6','p-video','ltx-2.5','kandinsky-6','seedance-1.0-pro','seedance-1.0-lite'].includes(S.videoModel)) S.videoModel = 'auto';
   if(S.user && S.user.provider === 'api') S.user = null;
   delete S.api;
@@ -2252,7 +2255,8 @@ function renderModel(){
     const use = pill.querySelector('svg.ic use'); if(use) use.setAttribute('href', '#' + md.ic);
   });
   $$('#homeModeMenu button[data-mode],#chatModeMenu button[data-mode]').forEach(b => b.classList.toggle('current', b.dataset.mode === S.mode));
-  $$('#homeModeMenu button[data-model],#chatModeMenu button[data-model],#homeModelChipList button[data-model],#chatModelChipList button[data-model],#engineList button[data-model]').forEach(b => b.classList.toggle('current', b.dataset.model === S.model));
+  $$('#homeModeMenu button[data-model],#chatModeMenu button[data-model],#engineList button[data-model]').forEach(b => b.classList.toggle('current', b.dataset.model === S.model));
+  paintChipCurrents();
   const chip = $('#chatModelChip');
   const ENG_LABEL = { 'prime-v1': 'Prime', 'prime-v1-flash': 'Prime Flash', 'kimi-k2': 'Kimi K2', 'gemini-4-carbon': 'Gemini 4 Carbon',
     'gemini-4-neon': 'Gemini 4 Neon', 'gemini-4-argon': 'Gemini 4 Argon', 'claude-fable-5': 'Claude Fable 5.2',
@@ -2370,8 +2374,34 @@ const ARENA_PICKS = [
   ['kimi-k3.1-pro', 'Kimi K3.1 Pro'], ['muse-wonder', 'Muse Wonder'],
   ['qwen3.8-max', 'Qwen 3.8 Max'], ['grok-4.7', 'Grok 4.7'],
 ];
-function buildModelSubs(){                       // the Direct-Chat model list inside both mode menus + the composer model chips
-  ['#homeModelSub', '#chatModelSub', '#homeModelChipList', '#chatModelChipList'].forEach(sel => {
+/* ---------- Arena leaderboards by CATEGORY — chat / search / image / video,
+   each section listed in its league's rank order (arena.ai leaderboard style).
+   A chat/search pick answers the chat directly (the server maps search ids to
+   their gen-host catalog lane); an image pick leads the painter race in Image
+   Mode; a video pick leads the film ladder in Video Mode. ---------- */
+const SEARCH_RANK = [
+  ['gpt-5.6-sol', 'GPT-5.6 Sol'], ['claude-opus-4.6', 'Claude Opus 4.6'],
+  ['gpt-5.5', 'GPT-5.5'], ['claude-opus-5', 'Claude Opus 5'],
+  ['claude-fable-5.1', 'Claude Fable 5.1'], ['claude-opus-4.7', 'Claude Opus 4.7'],
+  ['gpt-6.1-sol', 'GPT-6.1 Sol'], ['claude-sonnet-4.6', 'Claude Sonnet 4.6'],
+  ['gemini-3.1-pro', 'Gemini 3.1 Pro'],
+];
+const SEARCH_NAMES = Object.fromEntries(SEARCH_RANK);
+const IMAGE_RANK = [
+  ['gemini-3-pro-image-preview', 'Nano Banana Pro'], ['seedream-5.0-pro', 'Seedream 5 Pro'],
+  ['qwen-image-2.1-pro', 'Qwen Image 2.1 Pro'], ['ideogram-4.5', 'Ideogram 4.5'],
+  ['uni-1.1-max', 'Uni 1.1 Max'], ['krea-3-high', 'Krea 3 High'],
+  ['qwen-image-3', 'Qwen Image 3'], ['seedream-5.9-lite', 'Seedream 5.9 Lite'],
+  ['wan-2.7-image', 'Wan 2.7 Image'], ['glm-image', 'GLM Image'],
+];
+const VIDEO_RANK = [
+  ['gemini-omni-1.2-flash', 'Gemini Omni 1.2 Flash'], ['grok-imagine-1.5', 'Grok Imagine 1.5'],
+  ['seedance-2.5', 'Seedance 2.5'], ['wan-3.0', 'Wan 3.0'],
+  ['kling-v3-pro', 'Kling V3 Pro'], ['veo-3.1-fast', 'Veo 3.1 Fast'],
+  ['minimax-h3', 'MiniMax H3'], ['flux-3-video', 'FLUX 3 Video'],
+];
+function buildModelSubs(){                       // the Direct-Chat model list inside both mode menus
+  ['#homeModelSub', '#chatModelSub'].forEach(sel => {
     const box = $(sel); if(!box || box.dataset.built) return;
     box.dataset.built = '1';
     ARENA_PICKS.forEach(([v, n]) => {
@@ -2402,6 +2432,45 @@ function buildSbsPicks(){                        // Side-by-Side: the two fighte
     sel.value = S[key] || 'auto';
     sel.onchange = () => { S[key] = sel.value; saveSoon(); toast('Model ' + t + ': ' + (sel.value === 'auto' ? 'the arena draws' : (ARENA_NAMES[sel.value] || sel.value))); };
     wrap.append(lab, sel); row.append(wrap);
+  });
+}
+function buildChipMenus(){                       // the composer model chip — arena.ai-style category leaderboards
+  ['#homeModelChipList', '#chatModelChipList'].forEach(sel => {
+    const box = $(sel); if(!box || box.dataset.built) return;
+    box.dataset.built = '1';
+    const auto = document.createElement('button'); auto.type = 'button'; auto.dataset.model = 'auto';
+    const at = document.createElement('b'); at.textContent = 'Auto — XR flagship';
+    const ad = document.createElement('small'); ad.textContent = 'the hosted brain · always the best default';
+    auto.append(at, ad); box.append(auto);
+    [['Chat', ARENA_PICKS.slice(1), 'chat', 'every message answered by '],
+     ['Search', SEARCH_RANK, 'search', 'grounded answers ride '],
+     ['Image', IMAGE_RANK, 'image', 'Image Mode paints with '],
+     ['Video', VIDEO_RANK, 'video', 'Video Mode films with ']].forEach(([label, roster, kind, verb]) => {
+      const sec = document.createElement('div'); sec.className = 'msec'; sec.textContent = label + ' — arena leaderboard';
+      box.append(sec);
+      roster.forEach(([v, n], i) => {
+        const b = document.createElement('button'); b.type = 'button'; b.dataset.model = v; b.dataset.kind = kind;
+        const t = document.createElement('b');
+        const rk = document.createElement('span'); rk.className = 'rk'; rk.textContent = '#' + (i + 1);
+        t.append(rk, document.createTextNode(' ' + n));
+        const d = document.createElement('small'); d.textContent = verb + n;
+        b.append(t, d);
+        box.append(b);
+      });
+    });
+    const more = document.createElement('button'); more.type = 'button';
+    const mt = document.createElement('b'); mt.textContent = 'Full engine list →';
+    const md = document.createElement('small'); md.textContent = 'Settings → Engine — 30+ models including OpenRouter';
+    more.append(mt, md);
+    more.onclick = (e) => { e.stopPropagation(); closeMenus(); showView('settings'); toast('All engines live in Settings → Engine'); };
+    box.append(more);
+  });
+}
+function paintChipCurrents(){                    // leaderboard rows highlight the LIVE pick of their category
+  $$('#homeModelChipList button[data-model],#chatModelChipList button[data-model]').forEach(b => {
+    const k = b.dataset.kind || 'chat';
+    const cur = k === 'image' ? S.imgModel : k === 'video' ? S.videoModel : S.model;
+    b.classList.toggle('current', b.dataset.model === cur);
   });
 }
 function paintChips(){  $$('#styleChips .gen-chip').forEach(b => b.classList.toggle('on', (S.imgStyle || 'auto') === b.dataset.v));
@@ -2446,6 +2515,7 @@ function buildGenChips(){
 buildModelSubs();
 buildGenChips();
 buildSbsPicks();
+buildChipMenus();
 function closeMenus(){ $$('.mmenu.open').forEach(m => { m.classList.remove('open'); m.style.maxHeight = ''; }); }
 $$('.model-pill').forEach(pill => {
   pill.addEventListener('click', (e) => {
@@ -2472,7 +2542,7 @@ $$('#homeModeMenu button[data-mode],#chatModeMenu button[data-mode]').forEach(b 
     toast('Mode: ' + (MODES[S.mode] || MODES.koder).n);
   });
 });
-$$('#homeModeMenu button[data-model],#chatModeMenu button[data-model],#homeModelChipList button[data-model],#chatModelChipList button[data-model],#engineList button[data-model]').forEach(b => {
+$$('#homeModeMenu button[data-model],#chatModeMenu button[data-model],#engineList button[data-model]').forEach(b => {
   b.addEventListener('click', (e) => {
     e.stopPropagation();
     S.model = b.dataset.model;
@@ -2491,6 +2561,24 @@ $$('#homeModeMenu button[data-model],#chatModeMenu button[data-model],#homeModel
       'or:qwen': 'OR Qwen3 235B', 'or:mistral': 'OR Mistral Large', 'or:grok': 'OR Grok 4',
       'or:gemini-flash': 'OR Gemini Flash', 'or:gemini-pro': 'OR Gemini Pro', 'or:gpt': 'OR GPT-4o',
       'or:gpt-mini': 'OR GPT-4o mini', 'or:claude': 'OR Claude Sonnet', 'or:haiku': 'OR Claude Haiku' }[S.model] || S.model));
+  });
+});
+$$('#homeModelChipList button[data-model],#chatModelChipList button[data-model]').forEach(b => {   // category leaderboards — each pick rides its own lane family
+  b.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const kind = b.dataset.kind || 'chat';
+    const v = b.dataset.model;
+    if(kind === 'image'){
+      S.imgModel = v; saveSoon(); paintChips();
+      toast('Image engine: ' + (PAINTER_NAMES[v] || v) + ' — Image Mode paints with it');
+    } else if(kind === 'video'){
+      S.videoModel = v; saveSoon(); paintChips();
+      toast('Video engine: ' + v + ' — Video Mode films with it');
+    } else {
+      S.model = v; renderModel();
+      toast((kind === 'search' ? 'Search model: ' : 'Engine: ') + (SEARCH_NAMES[v] || ARENA_NAMES[v] || v) + (kind === 'search' ? ' — grounded answers ride it' : ''));
+    }
+    paintChipCurrents(); closeMenus();
   });
 });
 $$('.mmenu button.soon').forEach(b => {                    // upcoming vision lineup — teasers, not engines yet
