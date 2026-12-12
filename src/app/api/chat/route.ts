@@ -341,7 +341,7 @@ const TOOL_RULES =
   "FILE QUALITY BAR — write the COMPLETE, production-grade thing, never a skeleton: full logic with input validation, error handling, sensible helpers, docstrings and a demo main() or example usage where it teaches. Each file may use up to 28000 characters — real depth is the goal, an incomplete file is the ONLY failure. Keep the user's requested extension exactly (.xml, .md, .cpp, .py, .json, .html, .csv …). An HTML/website ask is a finished page: full styling, real content, responsive, works on phone and desktop. A Python/C++/JS ask is a finished program: runs end to end, handles bad input, includes a small demo when run.\n" +
   "If the user asks you to BUILD a real Windows .exe program, .dll library, executable, compiled app or game (they will say exe / dll / executable / compile), reply with ONLY:\n" +
   '{"action":"exe","name":"<short-program-name>","lang":"c","files":[{"name":"main.c","content":"<complete compilable C source>"}]}\n' +
-  '(use "lang":"cpp" and name the source main.cpp for C++; use "action":"dll" and mark exports with __declspec(dllexport) for a library). The server cross-compiles REAL Windows x64 binaries (zig cc). Write complete standard-library C/C++ — a finished program, never a skeleton: structured code with functions, validation, error handling and helpful output. A tool ask = real functionality (menus, loops, file read/write where it fits); a game ask = a PLAYABLE game (title screen, input loop, clear rules, win/lose states, scoreboard). No external libraries, no OS-specific headers beyond windows.h basics. Up to 12 files (main source + headers).\n' +
+  '(use "lang":"cpp" and name the source main.cpp for C++; use "action":"dll" and mark exports with __declspec(dllexport) for a library). The server cross-compiles REAL Windows x64 binaries (zig cc, mingw target). CONSOLE APP ONLY: the entry point is `int main(void)` — NEVER WinMain / wWinMain / _tmain, and NEVER #include <tchar.h> (MSVC-only, the cross-compiler has no tchar.h — a build with it fails and the user gets sources instead of the exe). Plain strings, not _T("…"). Allowed headers: windows.h basics + the C standard library (stdio/stdlib/string). Write complete standard-library C/C++ — a finished program, never a skeleton: structured code with functions, validation, error handling and helpful output. A tool ask = real functionality (menus, loops, file read/write where it fits); a game ask = a PLAYABLE game (title screen, input loop, clear rules, win/lose states, scoreboard). No external libraries, no OS-specific headers beyond windows.h basics. Up to 12 files (main source + headers).\n' +
   "For a compiled binary in any OTHER language (Python, C#, Go, Java, Rust …) native exe is not possible — use the zip directive with the full source, a build script and a README, and say plainly that it compiles locally.\n" +
   "If the user asks for an ANDROID app, .apk, mobile app or phone app, reply with ONLY:\n" +
   '{"action":"android","name":"<App Name>","files":[{"name":"MainActivity.kt","content":"<complete Kotlin source>"},{"name":"activity_main.xml","content":"<optional layout xml>"}]}\n' +
@@ -815,8 +815,39 @@ async function producePwaApp(act: Extract<Action, { action: "pwa" }>): Promise<{
 // only CREATES the task (≤30s); the finished clip arrives via /api/video-status
 // polling from the client. The old inline 6-minute poll loop blew Vercel's
 // 60s kill → 502 → the client's "busy · retrying…" loop.
+// one compile-repair round for exe/dll asks: the compiler's OWN errors go
+// back to the brain, the corrected sources recompile — the difference between
+// "here are sources, compile them yourself" and a REAL .exe in the chat
+async function repairExeSources(
+  act: Extract<Action, { action: "exe" | "dll" }>,
+  errors: string,
+  engine: string,
+  tally: { n: number }
+): Promise<{ name: string; content: string }[] | null> {
+  try {
+    if (!errors || leftMs() < 25_000) return null; // repair + recompile need real window
+    const src = act.files
+      .map(f => `--- ${f.name} ---\n${String(f.content || "").slice(0, 14000)}`)
+      .join("\n\n")
+      .slice(0, 48000);
+    const ask =
+      "This Windows cross-compile (zig cc, mingw target) FAILED. Fix the C/C++ sources so they compile cleanly.\n\n" +
+      "Compiler errors:\n" + errors + "\n\n" +
+      "Your sources:\n" + src + "\n\n" +
+      "Rules: console app (entry `int main(void)` — never WinMain/wWinMain/_tmain), NEVER #include <tchar.h>, never _T() wrappers, mingw-safe standard C/C++ + windows.h basics only, every quote inside a string literal escaped (\\\"), keep the program's purpose and features identical.\n" +
+      'Reply with ONLY the same JSON directive carrying the FIXED sources: {"action":"' + act.action + '","name":"' + (act.name || "xr-app") + '","lang":"' + (act.lang || "c") + '","files":[{"name":"main.c","content":"<complete fixed source>"}]}';
+    const r = await spendLane(engine || PRIMARY, SYSTEM_KODER, [{ role: "user", content: ask }], tally);
+    if (!r?.text) return null;
+    const a = parseAction(r.text);
+    if (!a || (a.action !== "exe" && a.action !== "dll") || !a.files?.length) return null;
+    return a.files;
+  } catch {
+    return null;
+  }
+}
+
 // one creation dispatcher for every tool site (image / video / file / zip / exe / dll)
-async function runCreation(act: Action, uid: string, unlimited = false): Promise<{ url: string; name?: string; size?: number; cover?: string; kind?: string; limit?: string; buf?: Buffer } | null> {
+async function runCreation(act: Action, uid: string, unlimited = false, opts: { repairEngine?: string; tally?: { n: number } } = {}): Promise<{ url: string; name?: string; size?: number; cover?: string; kind?: string; limit?: string; buf?: Buffer } | null> {
   if (act.action === "image") return runImageGen(act.prompt, act.size);
   // video never reaches here — the POST intercepts and returns a job ticket
   if (act.action === "video") return null;
@@ -825,10 +856,20 @@ async function runCreation(act: Action, uid: string, unlimited = false): Promise
   if (act.action === "pptx") return produceDeck(act);
   if (act.action === "android") return produceAndroidProject(act);
   if (act.action === "pwa") return producePwaApp(act);
-  // exe / dll — real Windows binary; if the compile fails the sources the
-  // brain already wrote are still delivered as a zip (never an empty answer)
+  // exe / dll — real Windows binary; when the first compile fails, ONE repair
+  // round feeds the compiler's own errors back to the brain and recompiles.
+  // Only when even that fails do the sources ship as a zip (never an empty answer)
   if (act.action === "exe" || act.action === "dll") {
-    const bin = await produceBinary(act);
+    const first = await produceBinary(act);
+    let bin = first && "url" in first ? first : null;
+    const compileErr = first && "errors" in first ? first.errors : null;
+    if (!bin && compileErr) {
+      const fixed = await repairExeSources(act, compileErr, opts.repairEngine || "", opts.tally || { n: 0 });
+      if (fixed?.length) {
+        const second = await produceBinary({ ...act, files: fixed });
+        if (second && "url" in second) bin = second;
+      }
+    }
     if (bin) return bin;
     return produceFiles({
       action: "zip",
@@ -2432,7 +2473,7 @@ async function chatPost(req: Request) {
   }
 
   // creation request — build the real asset, then present it in one natural line
-  const asset = await runCreation(act, uid, master);
+  const asset = await runCreation(act, uid, master, { repairEngine: engineUsed, tally: TALLY });
   if (asset?.limit) {
     return done({ ok: true, limit: true, text: asset.limit, mode });
   }

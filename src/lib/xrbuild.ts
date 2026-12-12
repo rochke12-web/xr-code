@@ -32,6 +32,26 @@ function cppHint(name: string): boolean {
   return /\.(cpp|cc|cxx|hpp)$/i.test(String(name || ""));
 }
 
+// mingw guard — brains keep writing MSVC-isms that zig's mingw target cannot
+// build (the tchar.h include alone turned a "Windows Optimizer exe" ask back
+// into a source zip). Strip what is provably safe to strip before compiling:
+//   · #include <tchar.h>  — the header does not exist in mingw
+//   · _T("…") → ("…")     — its macro wrapper, plain literals work the same
+// WinMain is left alone: the prompt now demands main(), and a WinMain link
+// failure still degrades honestly to the source zip.
+function mingwGuard(src: string): string {
+  return src
+    .replace(/^[ \t]*#include[ \t]*<tchar\.h>[ \t]*\r?\n?/gim, "")
+    .replace(/(?<![A-Za-z0-9_])_T\s*\(/g, "(");
+}
+
+// compiler error tail — the repair round in the chat route feeds these lines
+// back to the brain so the SECOND compile usually lands the real binary
+function errTail(s: string): string {
+  const t = String(s || "").trim();
+  return t.length > 2400 ? t.slice(-2400) : t;
+}
+
 // project root from any cwd: dev runs at the root, the hosted standalone
 // server chdirs into .next/standalone — two levels up is the repo root
 // (same resolution the asset-dir helper uses for db/).
@@ -72,14 +92,10 @@ async function ensureZig(): Promise<string | null> {
   return zigBin();
 }
 
-export type BinaryResult = {
-  url: string;
-  name: string;
-  size: number;
-  kind: "file"; // UI asset type — the generic file/download card renders it
-  ms: number;
-  buf?: Buffer; // bytes in hand — the caller can mirror them to Google Drive
-} | null;
+export type BinaryResult =
+  | { url: string; name: string; size: number; kind: "file"; ms: number; buf?: Buffer }
+  | { errors: string } // compile failed — the tail feeds the brain repair round
+  | null;
 
 export async function produceBinary(
   act: { action: string; name?: string; lang?: string; files: { name: string; content: string }[] }
@@ -107,7 +123,7 @@ export async function produceBinary(
     }
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "xrbuild-"));
     try {
-      for (const f of srcs) fs.writeFileSync(path.join(dir, f.name), f.content, "utf8");
+      for (const f of srcs) fs.writeFileSync(path.join(dir, f.name), mingwGuard(f.content), "utf8");
       const out = path.join(dir, outName);
       const args = [
         ...(cpp ? ["c++"] : ["cc"]),
@@ -126,8 +142,9 @@ export async function produceBinary(
         )
       );
       if (code !== 0 || !fs.existsSync(out)) {
-        console.error("[binary-factory] compile failed:", err.slice(-400).replace(/\s+/g, " "));
-        return null;
+        const tail = errTail(err);
+        console.error("[binary-factory] compile failed:", tail.slice(-400).replace(/\s+/g, " "));
+        return { errors: tail };
       }
       const bin = fs.readFileSync(out);
       const url = await saveAssetBytes(bin, "application/octet-stream", outName);
