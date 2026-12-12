@@ -8,7 +8,40 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 
-export const DAILY_TOKEN_LIMIT = 10_000_000; // user directive: 10M tokens/day per account
+export const DAILY_TOKEN_LIMIT = 1_000_000; // user directive (2026-12): 1M tokens/day per account
+
+/* ---------- XR-FLAGSHIP Router — one flagship per Google account ----------
+ * "Auto" is no longer a single global default: every signed-in account gets
+ * its OWN flagship fighter, picked by a stable hash of the account id — same
+ * login → same flagship, every day, on every device. The roster is the arena
+ * leaderboard's top bracket (ids resolve through PL_RANKING → the gen-host
+ * lanes; keyless they fail fast and the free fleet answers — never dark).
+ * The router lives in the store so /api/me and the chat route see the SAME
+ * assignment for an account.
+ */
+const FLAGSHIP_ROSTER = [
+  { model: "gemini-4-carbon", name: "Gemini 4 Carbon", rank: 1 },
+  { model: "gemini-4-neon", name: "Gemini 4 Neon", rank: 2 },
+  { model: "claude-fable-5", name: "Claude Fable 5.2", rank: 3 },
+  { model: "gpt-6-astra", name: "GPT-6 Astra", rank: 4 },
+  { model: "claude-opus-5.5", name: "Claude Opus 5.5", rank: 5 },
+  { model: "glm-5.3", name: "GLM-5.3", rank: 6 },
+  { model: "kimi-k3.1-pro", name: "Kimi K3.1 Pro", rank: 7 },
+  { model: "qwen3.8-max", name: "Qwen 3.8 Max", rank: 8 },
+  { model: "grok-4.7", name: "Grok 4.7", rank: 9 },
+  { model: "muse-wonder", name: "Muse Wonder", rank: 10 },
+];
+export type Flagship = { model: string; name: string; rank: number };
+export function flagshipFor(uid: string): Flagship {
+  // FNV-1a over the uid — stable, evenly spread, zero state to store
+  let h = 0x811c9dc5;
+  const s = uid || "";
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return FLAGSHIP_ROSTER[h % FLAGSHIP_ROSTER.length];
+}
 
 function baseDir(): string {
   if (process.env.XR_DATA_DIR) return process.env.XR_DATA_DIR;

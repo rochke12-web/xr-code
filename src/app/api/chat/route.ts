@@ -61,7 +61,7 @@ async function startStoryFilm(prompt: string, req: Request, relayStamp: string):
     return ""; // mirror down — the gateway lane answers
   }
 }
-import { addUsage, overLimit, DAILY_TOKEN_LIMIT, estTokens, mediaOverLimit, addMedia } from "../../../lib/xrstore";
+import { addUsage, overLimit, DAILY_TOKEN_LIMIT, estTokens, mediaOverLimit, addMedia, flagshipFor } from "../../../lib/xrstore";
 import { loadByok, byokChat } from "../../../lib/xrkeys";
 import { MASTER_EMAIL } from "../../../lib/admin";
 import { runSerp, serpPaste, type SerpOut } from "../../../lib/serp";
@@ -1976,8 +1976,12 @@ async function chatPost(req: Request) {
   let lastSearch: SearchItem[] = []; // canonical search items for the final Sources list
   let qnaFwdErr = ""; // why tier 1 (exact google.com paste) missed — surfaced in the reply
   const modeRaw = typeof body?.mode === "string" ? body.mode.trim().toLowerCase() : "";
+  // TEXT MODES MERGED INTO KODER (user directive 2026-12): QnA, Agent and the
+  // legacy Sight mode all ride the Koder brain now — one text mode that codes,
+  // answers with live Google grounding, and runs its own agent steps on build
+  // asks. Battle / Side-by-Side stay as the arena's comparison modes.
   const mode =
-    modeRaw === "qna" || modeRaw === "sight" || modeRaw === "agent" || modeRaw === "battle" || modeRaw === "sbs"
+    modeRaw === "battle" || modeRaw === "sbs"
       ? modeRaw
       : "koder";
   // ---- ARENA MODES — battle & side-by-side (LMArena logic) ----
@@ -2112,35 +2116,32 @@ async function chatPost(req: Request) {
       { status: 503 }
     );
   }
+  // koder build asks get the same room the old agent branch gave: a snake game
+  // is 6-12k tokens of JSON directive, and the default 45s window with
+  // 4096-token lanes truncated exactly those builds — the file JSON arrived
+  // cut, parseAction bounced it, and the walk ended in raw JSON or an outage
+  // bubble. (All text modes merged into koder — agent included.)
   if (mode === "koder" && needsJob(lastUserText)) {
-    // background builds run OFF the HTTP path — give them a long window so a
-    // second lane can still finish; foreground asks keep the short one
-    REQ_END = Date.now() + (KJOB ? 100_000 : 48_000);
-    LONG_LANE_CAP = KJOB ? 90_000 : 44_000;
+    REQ_END = Date.now() + (KJOB ? 100_000 : 56_000);
+    LONG_LANE_CAP = KJOB ? 90_000 : 52_000;
     FILE_MODE = true;
   }
-  // agent build asks get the same room: a snake game is 6-12k tokens of JSON
-  // directive, and the default 45s window with 4096-token lanes truncated
-  // exactly those builds — the file JSON arrived cut, parseAction bounced it,
-  // and the walk ended in raw JSON or an outage bubble
-  if (mode === "agent" && needsJob(lastUserText)) {
-    REQ_END = Date.now() + 56_000;
-    LONG_LANE_CAP = 52_000;
-    FILE_MODE = true;
-  }
-  let sys =
-    (mode === "qna" ? SYSTEM_QNA : mode === "sight" ? SYSTEM_SIGHT : mode === "agent" ? SYSTEM_AGENT : SYSTEM_KODER) +
-    TOOL_RULES +
-    (mode === "agent" ? AGENT_SEARCH_RULE + (ON_VERCEL || !master ? "" : AGENT_BASH_RULE) : "");
+  let sys = SYSTEM_KODER + TOOL_RULES;
   const lastUser = [...safe].reverse().find(m => m.role === "user");
-  // one brain, one engine: GLM primary, always
+  // one brain, one engine: the account's XR-FLAGSHIP leads "Auto", GLM is the
+  // free default behind it
   const wanted = typeof body?.model === "string" ? body.model.trim() : "";
+  // XR-FLAGSHIP Router (user directive 2026-12): "auto" — and any unknown id —
+  // resolves to THIS Google account's personal flagship (stable per uid, see
+  // flagshipFor in xrstore). Explicit picks (or:/ arena ids / search ids /
+  // prime / kimi) always win over the router.
   let chosen = orResolve(wanted) // OpenRouter picks — "or:<any catalog id>"
     ? wanted
     : KNOWN_MODELS.has(wanted)
     ? wanted
     : SEARCH_RANKING[wanted] ||
-      (/^[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9.:-]{1,60}$/i.test(wanted) ? wanted : PRIMARY);
+      PL_RANKING[wanted] || // the arena fighters — carbon/neon/fable/astra… ride their real lanes now
+      (/^[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9.:-]{1,60}$/i.test(wanted) ? wanted : uid ? flagshipFor(uid).model : PRIMARY);
   // file-build jobs author REAL artifacts — the fast default brain writes
   // quick chat answers well but ships skeleton files, so the detached job
   // (which has a 100s window, not 45s) leads with the heaviest free brain.
@@ -2152,7 +2153,7 @@ async function chatPost(req: Request) {
   // (withSources). When the GLM quota is dead, the Google results answer
   // directly (googleOutage → googleFallback) — the chat never goes dark.
   // Agent mode skips auto-grounding: it searches itself, on demand, per step.
-  if (mode !== "agent" && lastUser && !/\[attached (image|video|file|audio):/i.test(lastUser.content)) {
+  if (lastUser && !/\[attached (image|video|file|audio):/i.test(lastUser.content)) {
     const q = lastUser.content.toLowerCase();
     // the maker's identity is a FACT of this app, not a web lookup — asked
     // about YUG-SUNAR (or who built XR-Code), answer verbatim and never search
@@ -2171,62 +2172,14 @@ async function chatPost(req: Request) {
     }
     const identityQ = /(who are you|what are you|your name|who made you|who created you|who built you|about yourself|who are u)/.test(q);
     const looksQuestion = q.length >= 4 && (/\?/.test(q) || /^(who|what|when|where|why|how|which|whose|is|are|was|were|do|does|did|can|could|should|define|explain|tell me)\b/.test(q) || q.length > 60);
-    // QnA is a Google paste — EVERY non-conversational input goes through the
-    // verbatim ladder: noun-phrase queries ("capital city of australia") have
-    // no "?" or question word and used to bypass it straight to the brain
-    const conversational = /\b(thanks|thank you|explain|elaborate|more about|continue|summarize|summarise|translate|pls|please|okay|ok|nice|cool|great|help me|write|make|create)\b/i.test(q);
-    const forceWeb = mode === "qna" ? !identityQ && !conversational : !identityQ && looksQuestion;
+    // Koder grounds every real question in live Google results — noun-phrase
+    // queries ("capital city of australia") ride wantsWeb(), plain chat doesn't
+    const forceWeb = !identityQ && looksQuestion;
     if (forceWeb || wantsWeb(lastUser.content)) {
       const q2 = searchQuery(safe);
-      // QnA IS the Google paste — Tier 1 is google.com ITSELF: headless
-      // chromium (here, or the 24/7 mirror's) renders the real SERP and the
-      // AI Overview + top results ship VERBATIM, zero model text (user
-      // directive: "exactly copy pasting google search answers"). Google
-      // walled / chromium missing → Tier 2 below.
-      if (mode === "qna") {
-        const hit = await qnaGooglePaste(q2, req, leftMs, relayStamp);
-        if (hit?.paste) {
-          return done({ ok: true, text: hit.paste, engine: "google-search", mode, serp: 1 });
-        }
-        qnaFwdErr = (hit?.fwdErr || "tier1 missed") + " | " + (hit?.trace || "no-trace");
-      }
       const grounded = await googleContext(q2);
       lastSearch = grounded.items;
       sys += grounded.block;
-      // Tier 2 — the plain ladder's best real snippet, pasted verbatim with
-      // its source (headline-only pools → the grounded brain answers below).
-      if (mode === "qna" && lastSearch.length) {
-        const v = googleVerbatim(q2, lastSearch);
-        if (v) {
-          const c0 = v.candidates[0];
-          const tail =
-            (c0.name ? `\n\n— ${c0.name}` : "") + (c0.url ? `\n${c0.url}` : "");
-          return done({
-            ok: true,
-            text: sentenceCut(c0.answer) + tail,
-            engine: "google-search",
-            mode,
-            serp: 2,
-            serpFwdErr: qnaFwdErr,
-          });
-        }
-        // headlines-only pool — the ranked results themselves ARE Google's
-        // page: ship them VERBATIM. QnA is a Google paste; a model never
-        // composes its answer.
-        return done({
-          ok: true,
-          text: serpPaste(q2, { ok: true, aiov: "", featured: "", items: lastSearch } as SerpOut),
-          engine: "google-search",
-          mode,
-          serp: 2,
-          serpFwdErr: qnaFwdErr,
-        });
-      }
-      // Google gave NOTHING on either leg (walled / down) — QnA is a Google
-      // paste, so the honest outage answers. The brain never writes a qna reply.
-      if (mode === "qna") {
-        return done({ ok: true, text: outageReply(mode), engine: "xr-code", mode, serpFwdErr: qnaFwdErr });
-      }
     }
   }
 
@@ -2251,202 +2204,6 @@ async function chatPost(req: Request) {
     if (lu) lu.content = (lu.content + visionBlock).slice(0, 12000);
   }
 
-  // ---- AGENT MODE — autonomous multi-step loop ----
-  // The model answers OR emits one tool directive per step; the server runs it
-  // (live web search / image gen / video gen) and feeds the result back until
-  // the task is done or the budget is spent. Kimi drives it.
-  if (mode === "agent") {
-    const MAX_STEPS = 4;
-    const trace: string[] = [];
-    const agentModel = PL_TEXT_KEY() ? "pl:google/gemini-4-carbon" : PL_FREE;
-    let engineOut = agentModel;
-    // each step races the healthiest lanes (keyless fleet + the owner's prime
-    // gateway — BOTH prime tiers — + the Z.ai brain) instead of riding ONE
-    // keyless lane — the old single-lane walk stalled every step behind that
-    // lane's 429 storms and made the agent read as dead exactly when the free
-    // fleet got busy
-    const stepLanes = [...new Set([agentModel, PL_FREE, PRIME_FLAG, PRIME_FLASH, GLM_FIRST])].filter(Boolean);
-    for (let step = 0; step < MAX_STEPS; step++) {
-      // storm settle — one dry sweep no longer cascades into the outage bubble:
-      // every bucket here (z.ai gateway, keyless fleet, prime) refills within
-      // seconds, so the step re-races after settle beats until the window
-      // closes; only a drought that survives all sweeps reaches the branches
-      // below (quota rescue / honest outage)
-      let r: ChatResult = { text: null, quota: false };
-      for (let sweep = 0; sweep < 3; sweep++) {
-        if (sweep) await new Promise(r2 => setTimeout(r2, sweep === 1 ? 4000 : 7000));
-        if (leftMs() < 12_000) break;
-        const stepWin = await raceChain(stepLanes, sys, chatText, TALLY);
-        if (stepWin?.text) { r = { text: stepWin.text, quota: false }; break; }
-        const solo = await spendLane(agentModel, sys, chatText, TALLY);
-        if (solo.text && !solo.quota) { r = solo; break; }
-        if (sweep === 2) r = solo; // last sweep — the branches below decide
-      }
-      if (r.quota) {
-        await new Promise(r2 => setTimeout(r2, 3000));
-        const retry = await spendLane(agentModel, sys, chatText, TALLY);
-        if (retry.text) {
-          return done({ ok: true, text: retry.text, engine: "xr-code", mode, trace, vision: visionBlock || undefined });
-        }
-        // quota storm — race the other free lanes; first live one wins outright
-        const fr = await raceChain([PL_FREE, PRIME_FLAG, PRIME_FLASH, GLM_FIRST], sys, chatText, TALLY);
-        if (fr) {
-          return done({ ok: true, text: fr.text, engine: "xr-code", mode, trace, vision: visionBlock || undefined });
-        }
-        return done({ ok: true, text: outageReply(mode), engine: "xr-code", mode, trace, vision: visionBlock || undefined });
-      }
-      if (!r.text) {
-        // one rescue on the quick model, then give up honestly
-        const rescue = await spendLane(GLM_FIRST, sys, chatText, TALLY);
-        if (rescue.text) {
-          return done({ ok: true, text: rescue.text, engine: "xr-code", mode, trace, vision: visionBlock || undefined });
-        }
-        return done({ ok: true, text: outageReply(mode), engine: "xr-code", mode, trace, vision: visionBlock || undefined });
-      }
-      const a = parseAction(r.text);
-      if (!a) {
-        // truncation belt: a cut-off file directive (token ceiling mid-JSON)
-        // used to fall through here and land as raw JSON in the chat. One
-        // repair round re-asks for the complete directive before any final
-        // answer is accepted.
-        const looksCut = /^\s*\{\s*"action"\s*:\s*"(file|zip|xlsx|pptx|android|pwa|exe|dll)"/.test(r.text) && !/\}\s*\s*$/.test(r.text.trim());
-        if (looksCut && step < MAX_STEPS - 1) {
-          trace.push("repair — directive was cut");
-          chatText.push({ role: "assistant", content: r.text.slice(0, 400) });
-          chatText.push({
-            role: "user",
-            content:
-              "TOOL RESULT — your last reply was cut off mid-JSON (token ceiling). " +
-              "Re-send the COMPLETE directive as ONE message. If it is too big, split the work: " +
-              "first emit the file directive with the most important file only, then continue in the next step.",
-          });
-          continue;
-        }
-        // final answer delivered — the steps render as the client's arena strip,
-        // so a model-written `Ran: …` echo line is stripped (belt for the prompt)
-        const finalText = r.text.replace(/^\s*Ran:[^\n]*\n?/i, "").trim() || r.text;
-        return done(await maybeFileAsset({ ok: true, text: finalText, engine: "xr-code", mode, trace, vision: visionBlock || undefined }));
-      }
-      if (a.action === "search") {
-        trace.push(`search "${a.query}"`);
-        const { block: ctx } = await googleContext(a.query);
-        chatText.push({ role: "assistant", content: JSON.stringify(a) });
-        chatText.push({
-          role: "user",
-          content:
-            `TOOL RESULT — live web results for "${a.query}":\n` +
-            (ctx ? ctx.slice(0, 6000) : "(no results found — answer from your own knowledge)"),
-        });
-        continue;
-      }
-      // bash — the arena-style visible shell (master on the local studio only;
-      // the cloud reports it unavailable and the brain continues without it)
-      if (a.action === "bash") {
-        if (ON_VERCEL || !master) {
-          trace.push("bash ✗ (unavailable here)");
-          chatText.push({ role: "assistant", content: JSON.stringify(a) });
-          chatText.push({
-            role: "user",
-            content:
-              "TOOL RESULT — bash is not available in this environment (cloud sandbox). " +
-              "Continue the task without shell access: write the files or answer directly.",
-          });
-          continue;
-        }
-        trace.push(`bash(${a.command.length > 36 ? a.command.slice(0, 36) + "…" : a.command})`);
-        const r = await runBash(a.command);
-        chatText.push({ role: "assistant", content: JSON.stringify(a) });
-        chatText.push({
-          role: "user",
-          content:
-            `TOOL RESULT — bash \`${a.command}\` → exit ${r.code}\n` +
-            `stdout:\n${r.out || "(empty)"}\n${r.err ? `stderr:\n${r.err.slice(0, 2000)}\n` : ""}`.slice(0, 8000),
-        });
-        continue;
-      }
-      // video — the story-brain lane films first (a real multi-scene film via
-      // the bhul-bill pipeline, see startStoryFilm); the gateway ladder (5s
-      // clips) catches a busy studio.
-      if (a.action === "video") {
-        const sbTid = await startStoryFilm(a.prompt, req, relayStamp);
-        if (sbTid) {
-          return done({
-            ok: true,
-            text: "On it — I'm storyboarding and filming that now. It usually takes 2-4 minutes; the film drops right here the moment it's ready.",
-            engine: "xr-code",
-            mode,
-            trace,
-            videoJob: { tid: sbTid },
-          });
-        }
-        const v = await startVideoGen(a.prompt, a.with_audio === true, a.model, uid, master);
-        if (v?.limit) return done({ ok: true, limit: true, text: v.limit, mode, trace });
-        if (v?.tid) return done({
-          ok: true,
-          text: "On it — your video is rendering now. It usually takes 1-3 minutes; it drops right here the moment it's ready.",
-          engine: "xr-code",
-          mode,
-          trace,
-          videoJob: { tid: v.tid },
-        });
-        return done({ ok: true, text: "The video engines didn't pick up this one — try again in a moment, or ask me for a motion-graphics clip instead.", engine: "xr-code", mode, trace });
-      }
-      // motion graphics — rendered client-side from the story code (no server asset)
-      if (a.action === "mograph") {
-        return done({
-          ok: true,
-          text: "Motion graphics ready — playing in the studio. Hit record inside to save the WebM.",
-          engine: "xr-code",
-          mode,
-          mograph: { style: a.style, title: a.title, duration: a.duration, code: a.code },
-          trace,
-        });
-      }
-      // image / video generation
-      trace.push(`${a.action} ✓`);
-      const asset = await runCreation(a, uid, master);
-      if (asset?.limit) {
-        return done({ ok: true, limit: true, text: asset.limit, mode, trace });
-      }
-      if (asset) {
-        const composerMsgs = [
-          ...chatText,
-          { role: "assistant" as const, content: JSON.stringify(a) },
-          {
-            role: "user" as const,
-            content:
-              `Tool result: the ${a.action} was generated successfully and is attached in the chat. ` +
-              "Write your FINAL answer now: one short friendly sentence presenting it (plus anything else the task needed). " +
-              "Never mention JSON, tools, URLs or engines.",
-          },
-        ];
-        // one friendly presenting line — raced like every other agent step so
-        // a single dry lane never degrades to the generic fallback sentence
-        const composed = await raceChain(stepLanes, sys, composerMsgs, TALLY);
-      return done({
-        ok: true,
-        text: (composed && composed.text) || (a.action === "image" ? "Here it is — freshly generated for you." : "Here's your file — ready to download."),
-        engine: "xr-code",
-        mode,
-        asset: { type: asset.kind || a.action, ...asset, prompt: (a as { prompt: string }).prompt },
-        trace,
-        vision: visionBlock || undefined,
-      });
-      }
-      chatText.push({ role: "assistant", content: JSON.stringify(a) });
-      chatText.push({
-        role: "user",
-        content: `Tool result: the ${a.action} generation failed or timed out. Continue the task another way or deliver the best answer you can without it.`,
-      });
-    }
-    // budget spent — force the final answer
-    chatText.push({ role: "user", content: "TOOL BUDGET REACHED — deliver your final answer NOW, no more tool calls." });
-    const last = await spendLane(agentModel, sys, chatText, TALLY);
-    if (last.text) {
-      return done(await maybeFileAsset({ ok: true, text: last.text, engine: "xr-code", mode, trace, vision: visionBlock || undefined }));
-    }
-    return done({ ok: false, error: "agent ran out of steps — try again" });
-  }
 
   // one brain first: GLM (the original first model) — plain replies return;
   // action directives run the tools. On a 429 the chain walks the emergency
@@ -2466,7 +2223,7 @@ async function chatPost(req: Request) {
   // the brain is dry they get the honest outage bubble, since a file request
   // answered with a Wix link list is worse than no answer.
   const googleOutage = (): NextResponse | null =>
-    (mode === "qna" || mode === "koder") && lastSearch.length && !(mode === "koder" && creationAsk)
+    mode === "koder" && lastSearch.length && !creationAsk
       ? done({
           ok: true,
           text: withSources(googleFallback(searchQuery(safe), lastSearch), mode, lastSearch),
@@ -2494,16 +2251,6 @@ async function chatPost(req: Request) {
       : PRIME_MODELS.has(chosen)
         ? [chosen, ...OR_RUNGS, PL_FREE, ...FALLBACK_MODELS]
         : [chosen, ...FALLBACK_MODELS.filter(m => m !== chosen), PL_FREE, ...OR_RUNGS, PRIME_FLASH, PRIME_FLAG];
-  // QnA IS the search engine: the arena's top real search model leads the walk
-  // (its Google grounding rides along via googleContext); keyless it fails in
-  // ms and the free fleet answers.
-  if (mode === "qna" && !SEARCH_RANKED.has(chosen) && !plPick && !orPick && !PRIME_MODELS.has(chosen)) {
-    chain.unshift(`pl:${SEARCH_DEFAULT}`); // ranked brain when keyed
-    // keyless: the qwen default 401s in ms without a key — the verified-live
-    // GLM lane synthesizes the answer first (probe 2026-11-24: 200 in ~1s),
-    // then the OpenAI fleet
-    chain.splice(1, 0, "pl:glm-5.3-flash", "pl:openai");
-  }
   // one lane call, two transports: prime ids ride the Anthropic-style gateway,
   // everything else rides the ZAI SDK — spendLane also feeds the token tally
   let actText: string | null = null;

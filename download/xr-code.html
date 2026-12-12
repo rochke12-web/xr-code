@@ -587,7 +587,7 @@ html:not(.anim-off) .msg{animation-timing-function:cubic-bezier(.22,1,.36,1)}
 .duel-side.win{border-color:var(--accent);box-shadow:0 0 18px -6px var(--glow)}
 .duel-tag{font:600 9px var(--font-body);letter-spacing:.2em;text-transform:uppercase;color:var(--muted)}
 .duel-name{font:700 11.5px var(--font-head);color:var(--accent-2);margin-top:2px}
-.duel-body{font-size:13.5px;line-height:1.6;white-space:pre-wrap;margin-top:7px;word-break:break-word;overflow-wrap:anywhere}
+.duel-body{font-size:13.5px;line-height:1.6;white-space:pre-wrap;margin-top:7px;word-break:break-word;overflow-wrap:anywhere;max-height:min(46vh,420px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .duel-body.warm{opacity:.72;font-style:italic}
 .duel-vote{display:flex;flex-wrap:wrap;gap:7px}
 .duel-vote .vote-btn{
@@ -1254,13 +1254,11 @@ a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible{
               <i class="ic small" data-ic="i-cpu"></i><span class="mp-n">Koder</span><i class="ic small" data-ic="i-chevd"></i>
             </button>
             <div class="mmenu" id="homeModeMenu">
-              <button type="button" data-mode="koder"><b>Koder Mode</b><small>code, debug &amp; build — the full developer brain</small></button>
-              <button type="button" data-mode="agent"><b>Agent Mode</b><small>autonomous multi-step worker — searches, runs, builds</small></button>
+              <button type="button" data-mode="koder"><b>Koder Mode</b><small>everything text — code, answers, search, agent builds · one brain</small></button>
               <button type="button" data-mode="battle"><b>Battle</b><small>two anonymous models fight — vote to reveal who won</small></button>
               <button type="button" data-mode="sbs"><b>Side-by-Side</b><small>pick both fighters yourself, compare, crown the winner</small></button>
               <button type="button" data-mode="image"><b>Image Mode</b><small>text → art — describe it, styles, refine it — painted in seconds</small></button>
               <button type="button" data-mode="video"><b>Video Mode</b><small>text → film — a 5-second clip, optional narration · 3/day free</small></button>
-              <button type="button" data-mode="qna"><b>QnA Mode</b><small>sources never shown</small></button>
               <div class="direct-pick">
                 <div class="msec">Direct Chat — select model</div>
                 <div class="msub" id="homeModelSub"></div>
@@ -1298,13 +1296,11 @@ a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible{
             <i class="ic small" data-ic="i-cpu"></i><span class="mp-n">Koder</span><i class="ic small" data-ic="i-chevd"></i>
           </button>
           <div class="mmenu" id="chatModeMenu">
-            <button type="button" data-mode="koder"><b>Koder Mode</b><small>code, debug &amp; build — the full developer brain</small></button>
-            <button type="button" data-mode="agent"><b>Agent Mode</b><small>autonomous multi-step worker — searches, runs, builds</small></button>
+            <button type="button" data-mode="koder"><b>Koder Mode</b><small>everything text — code, answers, search, agent builds · one brain</small></button>
             <button type="button" data-mode="battle"><b>Battle</b><small>two anonymous models fight — vote to reveal who won</small></button>
             <button type="button" data-mode="sbs"><b>Side-by-Side</b><small>pick both fighters yourself, compare, crown the winner</small></button>
             <button type="button" data-mode="image"><b>Image Mode</b><small>text → art — describe it, styles, refine it — painted in seconds</small></button>
             <button type="button" data-mode="video"><b>Video Mode</b><small>text → film — a 5-second clip, optional narration · 3/day free</small></button>
-            <button type="button" data-mode="qna"><b>QnA Mode</b><small>sources never shown</small></button>
             <div class="direct-pick">
               <div class="msec">Direct Chat — select model</div>
               <div class="msub" id="chatModelSub"></div>
@@ -1372,9 +1368,9 @@ a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible{
               <button type="button" data-model="or:gpt-mini"><b>OR · GPT-4o mini</b><small>OpenRouter · ultra-cheap fast lane</small></button>
               <button type="button" data-model="or:haiku"><b>OR · Claude Haiku</b><small>OpenRouter · quick Anthropic lane</small></button>
             </div>
-            <h3 class="search-engines-h3"><i class="ic big" data-ic="i-globe"></i> Search &amp; QnA ranking</h3>
+            <h3 class="search-engines-h3"><i class="ic big" data-ic="i-globe"></i> Search &amp; grounded-answer ranking</h3>
             <div class="engine-list" id="searchEngineList">
-              <button type="button" data-model="qwen3.8-max"><b>Qwen3.8-Max</b><small>search arena #2 · the QnA default brain</small></button>
+              <button type="button" data-model="qwen3.8-max"><b>Qwen3.8-Max</b><small>search arena #2 · the grounded-answer default brain</small></button>
               <button type="button" data-model="gpt-5.6-sol"><b>GPT-5.6 Sol (xHigh)</b><small>search arena #3 · $16/M blended</small></button>
               <button type="button" data-model="claude-opus-4.6"><b>Claude Opus 4.6 (Search)</b><small>search arena #4 · grounded research</small></button>
               <button type="button" data-model="gpt-5.5"><b>GPT-5.5 (Search)</b><small>search arena #5</small></button>
@@ -1391,7 +1387,7 @@ a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible{
               <button type="button" data-model="gpt-6-luna"><b>GPT-6 Luna (Max)</b><small>search arena #35 · $0.20/M — absurd value</small></button>
               <button type="button" data-model="sonar"><b>Sonar (Perplexity)</b><small>purpose-built search answerer</small></button>
             </div>
-            <p class="note">The engine rides every mode. Auto is recommended — it always picks the best brain for the job. QnA mode rides the Search ranking: its Google grounding is always on, sources stay hidden. Premium search models need POLLINATIONS_KEY — keyless, the free fleet answers.</p>
+            <p class="note">The engine rides every mode. Auto is recommended — the XR-FLAGSHIP Router gives your account its own personal flagship. Koder grounds every real question in live Google results and ends with a Sources list. Premium search models need POLLINATIONS_KEY — keyless, the free fleet answers.</p>
             <div class="pro-card" id="proCard">
               <div class="pro-head"><span class="pro-tag">XR FLAGSHIP</span><b>Every brain. One key.</b></div>
               <p class="pro-copy">Unlock all 14 flagship engines + 16 search brains — Gemini, Claude, GPT, Grok, Kimi, Muse, Prime and the full GLM family — with priority lanes and every future model the moment it lands.</p>
@@ -1627,8 +1623,23 @@ window.renderUserPill = function(){
     const usage = me.usage ? fmt(me.usage.used || 0) + '/' + fmt(me.usage.limit || 0) : '';
     show((display[0] || 'X').toUpperCase(), display, tier, cls, usage,
       display + (me.email ? ' · ' + me.email : '') + ' — ' + tier +
-      (me.usage ? ' · today ' + fmt(me.usage.used || 0) + ' of ' + fmt(me.usage.limit || 0) + ' tokens, resets 00:00 UTC' : ''));
+      (me.usage ? ' · today ' + fmt(me.usage.used || 0) + ' of ' + fmt(me.usage.limit || 0) + ' tokens, resets 00:00 UTC' : '') +
+      (me.flagship ? ' · XR-FLAGSHIP Router: ' + me.flagship.name + ' (arena #' + me.flagship.rank + ')' : ''));
+    try{ paintFlagship(); }catch(e){}
   }catch(e){}
+};
+/* ---------- XR-FLAGSHIP Router — the Auto rows carry THIS account's flagship ----------
+ * /api/me returns the per-account assignment (stable hash of the uid → the
+ * arena's top bracket); the Auto rows in both menus + both chip lists say so. */
+window.paintFlagship = function(){
+  const f = window.__xrMe && window.__xrMe.flagship;
+  $$('#homeModelSub button[data-model="auto"],#chatModelSub button[data-model="auto"],#homeModelChipList button[data-model="auto"],#chatModelChipList button[data-model="auto"]').forEach(b => {
+    const t = b.querySelector('b'), d = b.querySelector('small');
+    if(f && t) t.textContent = 'Auto — XR-FLAGSHIP Router';
+    if(f && d) d.textContent = 'your flagship: ' + f.name + ' · arena #' + f.rank + ' · every device, every day';
+  });
+  const chipN = $('#chatModelChip .mp-n');
+  if(chipN && (S.model || 'auto') === 'auto' && f) chipN.title = 'XR-FLAGSHIP Router — your flagship: ' + f.name + ' (arena #' + f.rank + ')';
 };
 window.refreshUserPill = function(){
   if(window.__xrLocked){ window.renderUserPill(); return; }
@@ -1724,7 +1735,7 @@ function defaults(){
     pro: false,                // XR Flagship subscription — unlocks every engine even before sign-in
     sbsA: 'auto',              // Side-by-Side: left fighter ('auto' = the arena draws one)
     sbsB: 'auto',              // Side-by-Side: right fighter
-    mode: 'koder',             // 'koder' | 'qna' | 'image'
+    mode: 'koder',             // 'koder' | 'image' | 'video' | 'battle' | 'sbs' — all text modes merged into koder
     imgStyle: 'auto',          // Image mode style preset
     imgSize: '1344x768',       // Image mode canvas ratio (16:9 default)
     videoModel: 'auto',        // Video mode engine (arena-style chips)
@@ -1741,7 +1752,8 @@ let S = load() || defaults();
   if(!S.model || CHAT_ENGINES.indexOf(S.model) < 0) S.model = 'auto';  // legacy glm-*/unknown values map to Auto
   if(S.model === 'prime-v1-vision' || S.model === 'prime-vision') S.model = 'auto';  // vision engine option retired
   if(S.mode === 'sight' || S.mode === 'imagine') S.mode = 'image';   // visual modes merged into Image Mode
-  if(S.mode !== 'koder' && S.mode !== 'qna' && S.mode !== 'image' && S.mode !== 'video' && S.mode !== 'agent' && S.mode !== 'battle' && S.mode !== 'sbs') S.mode = 'koder';   // seven modes: koder | agent | battle | sbs | qna | image | video
+  if(S.mode === 'agent' || S.mode === 'qna') S.mode = 'koder';       // text modes merged into Koder Mode (2026-12) — one brain for code, answers, search, agent builds
+  if(S.mode !== 'koder' && S.mode !== 'image' && S.mode !== 'video' && S.mode !== 'battle' && S.mode !== 'sbs') S.mode = 'koder';   // five modes: koder | battle | sbs | image | video
   if(!['auto','photoreal','anime','cinematic','digital','render3d','watercolor','pixel'].includes(S.imgStyle)) S.imgStyle = 'auto';
   if(!['1024x1024','768x1344','864x1152','1344x768','1152x864'].includes(S.imgSize)) S.imgSize = '1344x768';
   if(!['auto','glm-image','glm-4.5-image','cogview-4','gemini-3-pro-image-preview','seedream-5.0-pro','qwen-image-2.1-pro','ideogram-4.5','uni-1.1-max','krea-3-high','qwen-image-3','seedream-5.9-lite','wan-2.7-image'].includes(S.imgModel)) S.imgModel = 'auto'; // photo painter pick — the verified arena pool leads the race
@@ -2246,8 +2258,8 @@ function startChatRename(c, item){
   inp.onblur = () => done(true);
 }
 
-/* ---------- mode picker — Koder / QnA (the GLM family stays behind it) ---------- */
-const MODES = { image: { n: 'Image', ic: 'i-img' }, video: { n: 'Video', ic: 'i-video' }, koder: { n: 'Koder', ic: 'i-cpu' }, agent: { n: 'Agent', ic: 'i-cpu' }, battle: { n: 'Battle', ic: 'i-play' }, sbs: { n: 'Side-by-Side', ic: 'i-qna' }, qna: { n: 'QnA', ic: 'i-qna' } };
+/* ---------- mode picker — Koder (all text modes merged) / Battle / Side-by-Side / Image / Video ---------- */
+const MODES = { image: { n: 'Image', ic: 'i-img' }, video: { n: 'Video', ic: 'i-video' }, koder: { n: 'Koder', ic: 'i-cpu' }, battle: { n: 'Battle', ic: 'i-play' }, sbs: { n: 'Side-by-Side', ic: 'i-qna' } };
 function renderModel(){
   const md = MODES[S.mode] || MODES.koder;
   $$('.model-pill:not(.chip-pill)').forEach(pill => {
@@ -2289,7 +2301,6 @@ function renderModel(){
     S.mode === 'image' ? 'Describe the image to paint… (a follow-up like “make it night” refines the last one)' :
     S.mode === 'video' ? 'Describe the video to make… (a 5-second clip — add “with narration” for a voice-over)' :
     S.mode === 'battle' || S.mode === 'sbs' ? 'Ask both fighters anything — one question, two answers, your vote…' :
-    S.mode === 'agent' ? 'Give the agent a task — it plans, searches, runs tools and builds…' :
     'Message XR Code...';
 }
 /* ---------- Image mode: style + ratio chips ---------- */
@@ -2896,6 +2907,7 @@ function duelView(btl, onSave){
     verdict.textContent = vote === 'tie' ? '🤝 Tie — ' + na + ' and ' + nb + ' split the point.'
       : vote === 'bad' ? '👎 Both bad — ' + na + ' vs ' + nb + '.'
       : '🏆 ' + (winK === 'a' ? na : nb) + ' wins the vote';
+    try{ verdict.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }catch(e){}   // the reveal lands below the fold on long duels — bring it in calmly
   };
   if(btl.vote){                                      // already voted (restored from history) — verdict only
     const { na, nb } = duelReveal(btl);
@@ -3035,7 +3047,7 @@ function typeReply(c, reply, pen){
     if(i >= reply.text.length){
       clearInterval(iv);
       cur.remove();
-      body.textContent = reply.text;
+      body.textContent = reply.text;   // collapse the word-spans into one text node — a 28KB build keeps the DOM light
       (reply.parts || []).forEach((p, ix) => {
         if(ix === 0 && p.t !== undefined) return;      // first text part is the typed bubble
         if(p.code !== undefined){ el.append(codeBlock(p.code)); }
@@ -3044,6 +3056,7 @@ function typeReply(c, reply, pen){
       if(reply.asset) el.append(assetEl(reply.asset));
       const sb = speakBtn(reply.text);
       if(sb) el.append(sb);
+      stick();                                        // the generated file / code block landed — scroll it into view (was: card stayed below the fold, the reply read as "unstable")
       c.messages.push({ r: 'a', t: reply.text, code: reply.code, parts: reply.parts, asset: reply.asset, trace: reply.trace, m: 'live' });
       c.ts = now();
       save();
