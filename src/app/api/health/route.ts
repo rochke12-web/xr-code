@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 // BUILD_STAMP is bumped by hand with every deploy so the deploy queue's
 // "pending build" state is observable from the outside (which of Vercel and
 // the mirror space is still serving the previous build).
-const BUILD_STAMP = "drive2-repair2";
+const BUILD_STAMP = "drive2-repair3";
 
 export async function GET() {
   return NextResponse.json({ ok: true, ts: Date.now(), build: BUILD_STAMP });

@@ -47,7 +47,12 @@ function mingwGuard(src: string): string {
     .replace(/(?<![A-Za-z0-9_])_T\s*\(/g, "(")
     .replace(/(?<![A-Za-z0-9_])_stprintf_s\s*\(/g, "snprintf(")
     .replace(/(?<![A-Za-z0-9_])_tprintf\s*\(/g, "printf(")
-    .replace(/(?<![A-Za-z0-9_])_get(?:t)?ch\s*\(\s*\)/g, "getchar()");
+    .replace(/(?<![A-Za-z0-9_])_get(?:t)?ch\s*\(\s*\)/g, "getchar()")
+    // the whole _tcs*/_tf* family collapses to its CRT twin when UNICODE is
+    // off (_tcscmp→strcmp, _tcslen→strlen, _tfopen→fopen, …) — one generic
+    // map instead of enumerating the pair list forever
+    .replace(/(?<![A-Za-z0-9_])_tcs([a-z]+)\s*\(/g, "str$1(")
+    .replace(/(?<![A-Za-z0-9_])_tf([a-z]+)\s*\(/g, "f$1(");
 }
 
 // compiler error tail — the repair round in the chat route feeds these lines
