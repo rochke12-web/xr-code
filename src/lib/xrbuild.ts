@@ -18,6 +18,20 @@ import { saveAssetBytes } from "./asset-store";
 const SAFE_STORE = /^[A-Za-z0-9._-]{1,100}$/;
 const SRC_RE = /\.(c|cpp|cc|cxx|h|hpp)$/i;
 
+// brains emit names like "src/my tool.c", "Windows Optimizer.c" or
+// "main.c?v=2" — REJECTING them nulled every exe/zip ask (the user got a
+// "ready" bubble with no file). Sanitize instead: basename, unsafe chars →
+// "_", collapse, cap, guarantee a C/C++ extension for sources.
+function sanitizeSrcName(name: string): string {
+  const base = String(name || "").split(/[\\/]/).pop() || "";
+  let s = base.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/_{2,}/g, "_").replace(/^[._-]+/, "").slice(0, 96);
+  if (!/\.(c|cpp|cc|cxx|h|hpp)$/i.test(s)) s += (cppHint(name) ? ".cpp" : ".c");
+  return s || "main.c";
+}
+function cppHint(name: string): boolean {
+  return /\.(cpp|cc|cxx|hpp)$/i.test(String(name || ""));
+}
+
 // project root from any cwd: dev runs at the root, the hosted standalone
 // server chdirs into .next/standalone — two levels up is the repo root
 // (same resolution the asset-dir helper uses for db/).
@@ -64,6 +78,7 @@ export type BinaryResult = {
   size: number;
   kind: "file"; // UI asset type — the generic file/download card renders it
   ms: number;
+  buf?: Buffer; // bytes in hand — the caller can mirror them to Google Drive
 } | null;
 
 export async function produceBinary(
@@ -74,7 +89,12 @@ export async function produceBinary(
     const wantDll = act.action === "dll";
     const cpp =
       act.lang === "cpp" || act.files.some((f) => /\.(cpp|cc|cxx|hpp)$/i.test(f.name));
-    const srcs = act.files.filter((f) => SAFE_STORE.test(f.name) && SRC_RE.test(f.name));
+    // sanitize every source name first — a raw filter REJECTED messy names and
+    // with them the whole build (source-zip fallback that also null'd on the
+    // same names, leaving nothing)
+    const srcs = act.files
+      .filter((f) => SRC_RE.test(f.name) && typeof f.content === "string" && f.content.length > 0)
+      .map((f) => ({ ...f, name: sanitizeSrcName(f.name) }));
     if (!srcs.length) return null;
     const base = (SAFE_STORE.test(act.name || "") ? (act.name as string) : "")
       .replace(/\.(exe|dll)$/i, "")
@@ -117,6 +137,7 @@ export async function produceBinary(
         size: bin.length,
         kind: "file",
         ms: Date.now() - t0,
+        buf: bin,
       };
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });

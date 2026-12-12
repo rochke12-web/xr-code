@@ -16,6 +16,7 @@ import { XR_SECRETS } from "../../../lib/xrsecrets";
 import { startVideoGen } from "../../../lib/videogen";
 import { storyBrainStart, MIRROR_BASE } from "../../../lib/video-brain";
 import { arenaEncode, BATTLE_POOL } from "../../../lib/arena-token";
+import { driveSaveGenerated } from "../../../lib/space-store";
 
 // the story-brain lane — the bhul-bill pipeline films first (plan → write →
 // render → QA): a real multi-scene film from the prompt, $0. On the mirror it
@@ -413,6 +414,41 @@ function parseJsonLoose(s: string): Record<string, unknown> | null {
     }
     return JSON.parse(out) as Record<string, unknown>;
   } catch {
+    /* repair below */
+  }
+  try {
+    // structural repair — brains sometimes DROP closing brackets when the
+    // file content itself ends in braces (a C source's final `}` then straight
+    // to `]`), or max_tokens cuts the directive mid-object. Walk the string,
+    // keep the opener stack (strings don't count) and close what's left open.
+    let out = "";
+    let inStr = false;
+    const stack: string[] = [];
+    for (let i = 0; i < s.length; i++) {
+      const c = s[i];
+      if (inStr) {
+        out += c;
+        if (c === "\\") { out += s[i + 1] || ""; i++; }
+        else if (c === '"') inStr = false;
+        continue;
+      }
+      if (c === '"') { inStr = true; out += c; continue; }
+      if (c === "{" || c === "[") stack.push(c === "{" ? "}" : "]");
+      else if (c === "}" || c === "]") {
+        // close only when it MATCHES the nearest opener — a closer for a level
+        // the brain never opened is skipped (the missing bracket itself gets
+        // appended at the end, in the right place)
+        if (stack.length && stack[stack.length - 1] === c) { stack.pop(); out += c; }
+        continue; // stray closer never reaches the repaired output
+      }
+      out += c;
+    }
+    if (inStr) out += '"';
+    // nested-case fix: a lone `}` may have closed an ARRAY element object —
+    // push closers for whatever is still open, most recent first
+    out += stack.reverse().join("");
+    return JSON.parse(out) as Record<string, unknown>;
+  } catch {
     return null;
   }
 }
@@ -677,20 +713,32 @@ async function runImageGen(prompt: string, size?: string): Promise<{ url: string
 // file factory — the brain's file/zip directives become real downloadable
 // files in the asset dir, original filename preserved (id__name).
 const SAFE_STORE = /^[A-Za-z0-9._-]{1,100}$/;
-async function produceFiles(act: { action: string; name?: string; files: { name: string; content: string }[] }): Promise<{ url: string; name: string; size: number } | null> {
+// brains emit names like "src/main.c", "Windows Optimizer.c" or "file?.xml" —
+// REJECTING them (the old SAFE_STORE gate) nulled the whole build and the
+// user got a "ready" bubble with NO file. Sanitize instead: basename, unsafe
+// chars → "_", collapse, cap 100.
+function sanitizeStoreName(name: string): string {
+  const base = String(name || "").split(/[\\/]/).pop() || "";
+  const s = base.replace(/[^A-Za-z0-9._()-]+/g, "_").replace(/_{2,}/g, "_").replace(/^[._-]+/, "").slice(0, 100);
+  return s || "xr-code-file";
+}
+async function produceFiles(act: { action: string; name?: string; files: { name: string; content: string }[] }): Promise<{ url: string; name: string; size: number; buf?: Buffer } | null> {
   try {
-    if (act.files.some(f => !SAFE_STORE.test(f.name))) return null;
-    if (act.action === "file" && act.files.length === 1) {
-      const f = act.files[0];
+    const files = act.files
+      .map(f => ({ name: sanitizeStoreName(f.name), content: String(f.content ?? "") }))
+      .filter(f => f.name && f.content.length > 0);
+    if (!files.length) return null;
+    if (act.action === "file" && files.length === 1) {
+      const f = files[0];
       const data = Buffer.from(f.content, "utf8");
       const url = await saveAssetBytes(data, "application/octet-stream", f.name);
-      return { url, name: f.name, size: data.length };
+      return { url, name: f.name, size: data.length, buf: data };
     }
     // zip bundle — pure-JS STORE zip (the `zip` binary doesn't exist on Vercel)
-    const zname = (SAFE_STORE.test(act.name || "") ? (act.name as string).replace(/\.zip$/i, "") : "xr-code-files") + ".zip";
-    const zip = makeZip(act.files.map(f => ({ name: f.name, data: Buffer.from(f.content, "utf8") })));
+    const zname = sanitizeStoreName((act.name || "xr-code-files").replace(/\.zip$/i, "")) + ".zip";
+    const zip = makeZip(files.map(f => ({ name: f.name, data: Buffer.from(f.content, "utf8") })));
     const url = await saveAssetBytes(zip, "application/zip", zname);
-    return { url, name: zname, size: zip.length };
+    return { url, name: zname, size: zip.length, buf: zip };
   } catch (e) {
     console.error("[file-factory] failed:", String((e as Error)?.message || e).slice(0, 160));
     return null;
@@ -700,12 +748,12 @@ async function produceFiles(act: { action: string; name?: string; files: { name:
 // the REAL .xlsx factory — the brain writes structured sheet specs, the server
 // builds the styled binary with exceljs. On a build failure the spec degrades
 // to a CSV of the first sheet — the user still gets a working file, never air.
-async function produceWorkbook(act: Extract<Action, { action: "xlsx" }>): Promise<{ url: string; name: string; size: number; kind?: string } | null> {
+async function produceWorkbook(act: Extract<Action, { action: "xlsx" }>): Promise<{ url: string; name: string; size: number; kind?: string; buf?: Buffer } | null> {
   try {
     const buf = await buildXlsx({ sheets: act.sheets });
     const nm = act.name || "xr-code-workbook.xlsx";
     const url = await saveAssetBytes(buf, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", nm);
-    return { url, name: nm, size: buf.length, kind: "file" };
+    return { url, name: nm, size: buf.length, kind: "file", buf };
   } catch (e) {
     console.error("[xlsx-factory] build failed:", String((e as Error)?.message || e).slice(0, 160));
     const sh = act.sheets[0] || { headers: [] as string[], rows: [] as unknown[][] };
@@ -720,12 +768,12 @@ async function produceWorkbook(act: Extract<Action, { action: "xlsx" }>): Promis
 
 // the REAL .pptx factory — pptxgenjs builds the 16:9 deck. Failure degrades to
 // a markdown outline so the answer is never empty.
-async function produceDeck(act: Extract<Action, { action: "pptx" }>): Promise<{ url: string; name: string; size: number; kind?: string } | null> {
+async function produceDeck(act: Extract<Action, { action: "pptx" }>): Promise<{ url: string; name: string; size: number; kind?: string; buf?: Buffer } | null> {
   try {
     const buf = await buildPptx({ title: act.title, subtitle: act.subtitle, accent: act.accent, slides: act.slides });
     const nm = act.name || "xr-code-deck.pptx";
     const url = await saveAssetBytes(buf, "application/vnd.openxmlformats-officedocument.presentationml.presentation", nm);
-    return { url, name: nm, size: buf.length, kind: "file" };
+    return { url, name: nm, size: buf.length, kind: "file", buf };
   } catch (e) {
     console.error("[pptx-factory] build failed:", String((e as Error)?.message || e).slice(0, 160));
     const md = ["# " + (act.title || "Presentation"), act.subtitle || "", ...act.slides.map((s) => "## " + (s.title || "Slide") + "\n" + (s.bullets || []).map((b) => "- " + b).join("\n"))]
@@ -739,11 +787,11 @@ async function produceDeck(act: Extract<Action, { action: "pptx" }>): Promise<{ 
 // the REAL Android project factory — the brain writes Kotlin sources, the
 // server assembles the complete buildable Android Studio project. Failure
 // degrades to a plain zip of the brain's sources — never an empty answer.
-async function produceAndroidProject(act: Extract<Action, { action: "android" }>): Promise<{ url: string; name: string; size: number; kind?: string } | null> {
+async function produceAndroidProject(act: Extract<Action, { action: "android" }>): Promise<{ url: string; name: string; size: number; kind?: string; buf?: Buffer } | null> {
   try {
     const { buf, zipName } = await produceAndroid({ name: act.name, files: act.files });
     const url = await saveAssetBytes(buf, "application/zip", zipName);
-    return { url, name: zipName, size: buf.length, kind: "file" };
+    return { url, name: zipName, size: buf.length, kind: "file", buf };
   } catch (e) {
     console.error("[android-factory] build failed:", String((e as Error)?.message || e).slice(0, 160));
     return produceFiles({ action: "zip", name: (act.name || "xr-app") + "-android-source", files: act.files.map(f => ({ name: f.name, content: f.content })) });
@@ -752,11 +800,11 @@ async function produceAndroidProject(act: Extract<Action, { action: "android" }>
 
 // the REAL PWA factory — brain UI in, installable PWA zip out. Failure
 // degrades to a plain zip of the brain's files the same way.
-async function producePwaApp(act: Extract<Action, { action: "pwa" }>): Promise<{ url: string; name: string; size: number; kind?: string } | null> {
+async function producePwaApp(act: Extract<Action, { action: "pwa" }>): Promise<{ url: string; name: string; size: number; kind?: string; buf?: Buffer } | null> {
   try {
     const { buf, zipName } = await producePWA({ name: act.name, theme: act.theme, files: act.files });
     const url = await saveAssetBytes(buf, "application/zip", zipName);
-    return { url, name: zipName, size: buf.length, kind: "file" };
+    return { url, name: zipName, size: buf.length, kind: "file", buf };
   } catch (e) {
     console.error("[pwa-factory] build failed:", String((e as Error)?.message || e).slice(0, 160));
     return produceFiles({ action: "zip", name: (act.name || "xr-app") + "-pwa-source", files: act.files.map(f => ({ name: f.name, content: f.content })) });
@@ -768,7 +816,7 @@ async function producePwaApp(act: Extract<Action, { action: "pwa" }>): Promise<{
 // polling from the client. The old inline 6-minute poll loop blew Vercel's
 // 60s kill → 502 → the client's "busy · retrying…" loop.
 // one creation dispatcher for every tool site (image / video / file / zip / exe / dll)
-async function runCreation(act: Action, uid: string, unlimited = false): Promise<{ url: string; name?: string; size?: number; cover?: string; kind?: string; limit?: string } | null> {
+async function runCreation(act: Action, uid: string, unlimited = false): Promise<{ url: string; name?: string; size?: number; cover?: string; kind?: string; limit?: string; buf?: Buffer } | null> {
   if (act.action === "image") return runImageGen(act.prompt, act.size);
   // video never reaches here — the POST intercepts and returns a job ticket
   if (act.action === "video") return null;
@@ -2388,27 +2436,53 @@ async function chatPost(req: Request) {
   if (asset?.limit) {
     return done({ ok: true, limit: true, text: asset.limit, mode });
   }
+  if (!asset) {
+    // the factory failed — answer HONESTLY, deterministically. The old flow let
+    // the composer model write the apology and it ignored the instruction:
+    // "Your Windows Optimizer.exe is ready…" next to NO file card (the exact
+    // bug report). No model in the loop → no ready-claim without a file.
+    return done({
+      ok: true,
+      text: "The build didn't finish this time — the engines were busy. Give it another go in a moment and I'll assemble it again.",
+      engine: engineUsed || "xr-code",
+      mode,
+      vision: visionBlock || undefined,
+    });
+  }
+  // Drive bonus copy — the user's own Google Drive when connected (the chat
+  // POST rides x-xr-drive-token from the app). One upload right where the
+  // bytes exist (the mirror on prod); the link rides the asset → an
+  // "Open in Drive" chip on the file card. Never blocks or breaks the reply.
+  const driveToken = req.headers.get("x-xr-drive-token") || "";
+  if (driveToken && asset.buf) {
+    try {
+      const link = await driveSaveGenerated(driveToken, asset.name || "xr-code-file", asset.buf);
+      if (link) (asset as { drive?: string }).drive = link;
+    } catch { /* bonus copy — never the reply's fate */ }
+  }
   const composerMsgs = [
     ...chatText,
     { role: "assistant" as const, content: JSON.stringify(act) },
     {
       role: "user" as const,
-      content: asset
-        ? `Tool result: the ${act.action} was generated successfully and is attached in the chat. ` +
-          "Write ONE short friendly sentence presenting it to the user — never mention JSON, tools, URLs or engines."
-        : `Tool result: the ${act.action} generation failed or timed out this time. ` +
-          "Apologize in ONE short natural sentence and suggest trying again in a moment. Never mention JSON, tools or engines.",
+      content: `Tool result: the ${act.action} was generated successfully and is attached in the chat. ` +
+        "Write ONE short friendly sentence presenting it to the user — never mention JSON, tools, URLs or engines.",
     },
   ];
   const composed = await spendLane(engineUsed, SYSTEM_KODER, composerMsgs, TALLY);
-  const text = composed.text ||
-    (asset ? "Here it is — freshly generated for you." : "The generation didn't finish this time — give it another try in a moment.");
+  let text = composed.text || "Here it is — freshly generated for you.";
+  // presenter honesty, the other half: WITH the asset attached the composer
+  // can still drift into failure talk — the asset DID land, so normalize the
+  // reply to a presenting line (the failure branch above is deterministic)
+  if (/\b(failed|couldn'?t|can'?t|didn'?t finish|wasn'?t able|unable|sorry|apolog|try again|try once more)/i.test(text))
+    text = "Here it is — freshly generated for you.";
+  const { buf: _dropBytes, ...assetOut } = asset as typeof asset & { buf?: Buffer };
   return done({
     ok: true,
     text,
     engine: "xr-code",
     mode,
-    asset: asset ? { type: asset.kind || act.action, ...asset, prompt: (act as { prompt: string }).prompt } : undefined,
+    asset: { type: asset.kind || act.action, ...assetOut, prompt: (act as { prompt: string }).prompt },
     vision: visionBlock || undefined,
   });
 }

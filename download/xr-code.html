@@ -2689,6 +2689,13 @@ function assetEl(as){
       '<span class="file-name"></span>' +
       '<span class="file-meta">' + (as.size ? window.fmtSz(as.size) : 'download') + ' · tap to save</span>';
     card.querySelector('.file-name').textContent = as.name || 'file';
+    if(as.drive){                                        // the server mirrored this build into the user's own Drive
+      card.querySelector('.file-meta').innerHTML = (as.size ? window.fmtSz(as.size) : 'download') + ' · also in your Drive';
+      const dv = document.createElement('a'); dv.className = 'file-run'; dv.type = 'button';
+      dv.href = as.drive; dv.target = '_blank'; dv.rel = 'noopener'; dv.title = 'Also saved in your Google Drive';
+      dv.innerHTML = '<svg class="ic small"><use href="#i-cloud"/></svg><span>Drive</span>';
+      row.append(dv);
+    }
     row.append(card);
     // arena mode — runnable apps RUN right here: games and sites built by the
     // brain open in the sandbox (auto-open happens on the live reply; this
@@ -3229,8 +3236,8 @@ async function askBrain(c, text, atts){
   chip.textContent = 'thinking…';
   const call = () => fetch(API_BASE + '/api/chat', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ messages: ctx, model: S.model || 'auto', mode: S.mode || 'koder' })   // engine + mode ride together
+    headers: Object.assign({ 'Content-Type': 'application/json' }, window.xrDriveHeaders ? window.xrDriveHeaders() : {}),
+    body: JSON.stringify({ messages: ctx, model: S.model || 'auto', mode: S.mode || 'koder' })   // engine + mode ride together; the Drive token rides too — builds land in the user's Drive
   });
   let d = null, failed = null, triedQuotaRetry = false;
   const RETRY_WAITS = [4000, 8000, 15000, 20000];      // lifetime net — ~47s of silent self-healing

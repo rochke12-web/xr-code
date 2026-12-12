@@ -133,6 +133,32 @@ async function driveUpload(token: string, folderId: string, name: string, buf: B
   }
 }
 
+// ---------- generated-artifact saves (exe / zip / file / xlsx / pptx …) ----------
+// Chat BUILDS land in the user's own Drive too — one "XR-Code Builds" folder,
+// the same drive.file-reachable space as the per-chat folders. The bytes are
+// already in hand where the factory produced them, so this is one multipart
+// PUT on the token the browser carries. Failure stays silent: the chat's own
+// download card always exists, Drive is the bonus copy.
+const GEN_FOLDER = "Builds";
+const genFolderCache = new Map<string, string>(); // token → folder id (token lives ~1h)
+
+export async function driveSaveGenerated(token: string, name: string, buf: Buffer): Promise<string | null> {
+  try {
+    if (!token || !buf?.length || buf.length > 60 * 1024 * 1024) return null;
+    let folder = genFolderCache.get(token) || null;
+    if (!folder) {
+      folder = await driveFolder(token, GEN_FOLDER);
+      if (folder) genFolderCache.set(token, folder);
+    }
+    if (!folder) return null;
+    const clean = safeName(name) || "xr-code-file";
+    const up = await driveUpload(token, folder, clean, buf);
+    return up?.link || null;
+  } catch {
+    return null;
+  }
+}
+
 // ---------- index doc (cloud + drive backends) ----------
 // xrSpaces/<uid>__<chatId> — { backend, folderId, files: [{name,url,size,ts}], used }
 type Index = { backend?: string; folderId?: string; files?: SpaceFile[]; used?: number };
