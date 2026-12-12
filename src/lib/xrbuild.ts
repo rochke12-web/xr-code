@@ -34,15 +34,20 @@ function cppHint(name: string): boolean {
 
 // mingw guard — brains keep writing MSVC-isms that zig's mingw target cannot
 // build (the tchar.h include alone turned a "Windows Optimizer exe" ask back
-// into a source zip). Strip what is provably safe to strip before compiling:
+// into a source zip). Mechanical, provably-safe rewrites before compiling:
 //   · #include <tchar.h>  — the header does not exist in mingw
 //   · _T("…") → ("…")     — its macro wrapper, plain literals work the same
+//   · _tprintf( → printf( · _stprintf_s( → snprintf(  — same signatures
+//   · _getch()/_gettch() → getchar()  — "press any key" pause, close enough
 // WinMain is left alone: the prompt now demands main(), and a WinMain link
 // failure still degrades honestly to the source zip.
 function mingwGuard(src: string): string {
   return src
     .replace(/^[ \t]*#include[ \t]*<tchar\.h>[ \t]*\r?\n?/gim, "")
-    .replace(/(?<![A-Za-z0-9_])_T\s*\(/g, "(");
+    .replace(/(?<![A-Za-z0-9_])_T\s*\(/g, "(")
+    .replace(/(?<![A-Za-z0-9_])_stprintf_s\s*\(/g, "snprintf(")
+    .replace(/(?<![A-Za-z0-9_])_tprintf\s*\(/g, "printf(")
+    .replace(/(?<![A-Za-z0-9_])_get(?:t)?ch\s*\(\s*\)/g, "getchar()");
 }
 
 // compiler error tail — the repair round in the chat route feeds these lines

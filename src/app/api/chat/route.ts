@@ -856,19 +856,21 @@ async function runCreation(act: Action, uid: string, unlimited = false, opts: { 
   if (act.action === "pptx") return produceDeck(act);
   if (act.action === "android") return produceAndroidProject(act);
   if (act.action === "pwa") return producePwaApp(act);
-  // exe / dll — real Windows binary; when the first compile fails, ONE repair
-  // round feeds the compiler's own errors back to the brain and recompiles.
-  // Only when even that fails do the sources ship as a zip (never an empty answer)
+  // exe / dll — real Windows binary; when the first compile fails, repair
+  // rounds feed the compiler's own errors back to the brain (up to TWO — the
+  // second one catches the leftovers the first fix introduced). Only when even
+  // the repairs fail do the sources ship as a zip (never an empty answer)
   if (act.action === "exe" || act.action === "dll") {
     const first = await produceBinary(act);
     let bin = first && "url" in first ? first : null;
-    const compileErr = first && "errors" in first ? first.errors : null;
-    if (!bin && compileErr) {
+    let compileErr = first && "errors" in first ? first.errors : null;
+    for (let round = 0; !bin && compileErr && round < 2; round++) {
       const fixed = await repairExeSources(act, compileErr, opts.repairEngine || "", opts.tally || { n: 0 });
-      if (fixed?.length) {
-        const second = await produceBinary({ ...act, files: fixed });
-        if (second && "url" in second) bin = second;
-      }
+      if (!fixed?.length) break;
+      act = { ...act, files: fixed }; // repaired sources also ride the zip fallback
+      const next = await produceBinary({ ...act, files: fixed });
+      if (next && "url" in next) { bin = next; break; }
+      compileErr = next && "errors" in next ? next.errors : null;
     }
     if (bin) return bin;
     return produceFiles({
