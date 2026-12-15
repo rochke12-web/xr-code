@@ -63,7 +63,7 @@ async function startStoryFilm(prompt: string, req: Request, relayStamp: string):
   }
 }
 import { addUsage, overLimit, DAILY_TOKEN_LIMIT, estTokens, mediaOverLimit, addMedia, flagshipFor } from "../../../lib/xrstore";
-import { loadByok, byokChat } from "../../../lib/xrkeys";
+import { loadByokLane, byokChat, byokOpenRouterKey } from "../../../lib/xrkeys";
 import { MASTER_EMAIL } from "../../../lib/admin";
 import { runSerp, serpPaste, type SerpOut } from "../../../lib/serp";
 import { buildXlsx, buildPptx } from "../../../lib/filegen";
@@ -1450,14 +1450,18 @@ function orResolve(wanted: string): string | null {
   return /^[a-z0-9][a-z0-9._/-]*$/i.test(id) ? id : null;
 }
 type ORMsg = { role: "system" | "user" | "assistant"; content: string | ({ type: "text"; text: string } | { type: "image_url"; image_url: { url: string } })[] };
-// one POST to OpenRouter; text + real usage or null (caller walks the chain)
+// one POST to OpenRouter; text + real usage or null (caller walks the chain).
+// keyOverride: the SIGNED-IN user's own OpenRouter key (BYOK vault) — every
+// "or:*" model works on their quota when the server env key is absent.
 async function orChat(
   model: string,
   sys: string,
   msgs: { role: "user" | "assistant"; content: string }[],
-  imgs: { mt: string; b64: string }[] = []
+  imgs: { mt: string; b64: string }[] = [],
+  keyOverride = ""
 ): Promise<{ text: string; tokens: number } | null> {
-  if (!OR_KEY()) return null; // keyless — skip in ms, chain continues
+  const key = keyOverride || OR_KEY();
+  if (!key) return null; // keyless — skip in ms, chain continues
   try {
     const messages: ORMsg[] = [{ role: "system", content: sys }, ...msgs];
     if (msgs.length) {
@@ -1474,7 +1478,7 @@ async function orChat(
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${OR_KEY()}`,
+          Authorization: `Bearer ${key}`,
           "HTTP-Referer": "https://xr-code.vercel.app",
           "X-Title": "XR-Code",
         },
@@ -1612,13 +1616,14 @@ async function spendLane(
   engine: string,
   sys: string,
   msgs: { role: "user" | "assistant"; content: string }[],
-  tally: { n: number }
+  tally: { n: number },
+  orKey = ""
 ): Promise<ChatResult> {
   if (leftMs() < 12_000) return { text: null, quota: false }; // not enough window for even a fast lane — end the walk
   if (engine.startsWith("or:")) {
     const m = orResolve(engine);
     if (!m) return { text: null, quota: false };
-    const r = await orChat(m, sys, msgs);
+    const r = await orChat(m, sys, msgs, [], orKey);
     tally.n += r?.tokens || 0;
     return { text: r?.text || null, quota: false, tokens: r?.tokens || 0 };
   }
@@ -1649,7 +1654,8 @@ async function raceChain(
   engines: string[],
   sys: string,
   msgs: { role: "user" | "assistant"; content: string }[],
-  tally: { n: number }
+  tally: { n: number },
+  orKey = ""
 ): Promise<{ text: string; engine: string } | null> {
   const lanes = [...new Set(engines)].filter(Boolean);
   if (!lanes.length) return null;
@@ -1664,7 +1670,7 @@ async function raceChain(
     };
     const poll = setInterval(() => { if (pastDeadline()) finish(null); }, 1000);
     for (const engine of lanes) {
-      spendLane(engine, sys, msgs, tally)
+      spendLane(engine, sys, msgs, tally, orKey)
         .then((res) => {
           if (!settled && res && res.text && !res.quota) finish({ text: res.text, engine });
         })
@@ -1773,7 +1779,7 @@ async function primeVision(imgs: { mt: string; b64: string }[]): Promise<string 
   }
 }
 
-async function describeImages(imgs: { mt: string; b64: string }[]): Promise<string> {
+async function describeImages(imgs: { mt: string; b64: string }[], orKey = ""): Promise<string> {
   if (!imgs.length) return "";
   try {
     // the owner's Prime gateway first — prime-vision is a real multimodal brain
@@ -1783,8 +1789,9 @@ async function describeImages(imgs: { mt: string; b64: string }[]): Promise<stri
     if (pv) return pv;
     // OpenRouter vision lane first (keyed): any multimodal catalog model on
     // the one endpoint — same "every field rides OpenRouter" rule as the text
-    // lanes. Keyless → skips in ms and the GLM preprocessor answers below.
-    if (OR_KEY()) {
+    // lanes. Keyless (no server env key AND no BYOK OpenRouter key) → skips
+    // in ms and the GLM preprocessor answers below.
+    if (OR_KEY() || orKey) {
       const r = await orChat(
         "google/gemini-2.5-flash",
         "You are the vision preprocessor of a chat app. For EACH attached image, in order, " +
@@ -1792,7 +1799,8 @@ async function describeImages(imgs: { mt: string; b64: string }[]): Promise<stri
           "(objects, colors, scene, layout) and transcribe ALL visible text verbatim. " +
           "No preamble, no extra lines.",
         [{ role: "user", content: "Describe the attached images." }],
-        imgs
+        imgs,
+        orKey
       );
       if (r) return r.text;
     }
@@ -2276,11 +2284,27 @@ async function chatPost(req: Request) {
 
   // ---- real vision: describe the attached photos / video keyframes, then feed
   // the description to the text brain as a [VISION] block ----
+  // BYOK vault read happens HERE (before the vision preprocessor): the lane is
+  // routed by the PICKED model — a claude pick rides the account's Anthropic
+  // key (native /v1/messages) or its OpenRouter key, a gpt pick rides OpenAI —
+  // the old vault ignored the pick entirely and rode whatever key was saved
+  // last, which is why "claude etc of the models" never actually answered as
+  // Claude. orUserKey also powers the or:* lanes when the server has no
+  // OPENROUTER_API_KEY. A vault read blip must not kill the request: the
+  // hosted chain simply takes over.
+  let byok: Awaited<ReturnType<typeof loadByokLane>> = null;
+  let orUserKey = "";
+  try {
+    byok = await loadByokLane(uid, chosen);
+    orUserKey = await byokOpenRouterKey(uid);
+  } catch {
+    /* vault read failed — hosted chain answers */
+  }
   let visionBlock = "";
   const rawLastUser = raw ? [...raw].reverse().find(m => m && m.role === "user") : null;
   const imgs = imagesOf(rawLastUser?.content);
   if (imgs.length) {
-    const desc = await describeImages(imgs);
+    const desc = await describeImages(imgs, orUserKey);
     if (desc) {
       // the preprocessor is a real model call — its burn counts against the bucket too
       TALLY.n += estTokens(desc) + imgs.length * 850;
@@ -2347,20 +2371,11 @@ async function chatPost(req: Request) {
   let actText: string | null = null;
   let engineUsed = "";
   let act: Action | null = null;
-  // BYOK lane 0 — the user's own OpenAI-compatible key (encrypted in Firestore,
-  // their quota). Tries FIRST; on any failure the hosted chain runs untouched —
-  // the chat never goes dark either way. A vault read blip must not kill the
-  // request: the hosted chain simply takes over.
-  let byok: Awaited<ReturnType<typeof loadByok>> = null;
-  try {
-    byok = await loadByok(uid);
-  } catch {
-    /* vault read failed — hosted chain answers */
-  }
+  // BYOK lane 0 — the user's own key rides FIRST (lane loaded above, routed by
+  // the picked model). Their timeout: file-build directives are big JSON
+  // objects (the old 25s abort killed every heavy ask mid-generation — the #1
+  // reason BYOK "did nothing"), chat answers stay snappy.
   if (byok) {
-    // the user's own key rides THEIR timeout: file-build directives are big
-    // JSON objects (the old 25s abort killed every heavy ask mid-generation —
-    // the #1 reason BYOK "did nothing"), chat answers stay snappy
     const r = await byokChat(byok, sys, chatText, FILE_MODE ? 150000 : 45000);
     if (r) {
       actText = r;
@@ -2384,7 +2399,7 @@ async function chatPost(req: Request) {
   const raceSet = [...new Set([chosen, PL_FREE, PRIME_FLASH, PRIME_FLAG, ...OR_RUNGS])];
   const rest = chain.filter(e => !raceSet.includes(e));
   if (!act) {
-    const win = await raceChain(raceSet, sys, chatText, TALLY);
+    const win = await raceChain(raceSet, sys, chatText, TALLY, orUserKey);
     if (win) {
       const a = parseAction(win.text);
       if (a) {
@@ -2400,7 +2415,7 @@ async function chatPost(req: Request) {
     // bubble. This is the difference between "warming up" and an answer.
     if (!act && !pastDeadline()) {
       await new Promise(r2 => setTimeout(r2, 2500));
-      const again = await spendLane(PL_FREE, sys, chatText, TALLY);
+      const again = await spendLane(PL_FREE, sys, chatText, TALLY, orUserKey);
       if (again && again.text && !again.quota) {
         const a = parseAction(again.text);
         if (a) { actText = again.text; engineUsed = "pl-retry"; act = a; }
@@ -2410,12 +2425,12 @@ async function chatPost(req: Request) {
   }
   for (const engine of act ? [] : rest) {
     if (pastDeadline()) break; // window nearly gone — the outage bubble below answers honestly
-    const r = await spendLane(engine, sys, chatText, TALLY);
+    const r = await spendLane(engine, sys, chatText, TALLY, orUserKey);
     if (r.quota) {
       if (engine !== chosen) continue; // fallback lane dry — next lane
       // primary is throttled: one grace retry, then the remaining lanes
       await new Promise(r2 => setTimeout(r2, 3000));
-      const retry = await spendLane(chosen, sys, chatText, TALLY);
+      const retry = await spendLane(chosen, sys, chatText, TALLY, orUserKey);
       if (retry.text) {
         const a2 = parseAction(retry.text);
         if (a2) { actText = retry.text; engineUsed = chosen; act = a2; break; }
@@ -2512,7 +2527,7 @@ async function chatPost(req: Request) {
         "Write ONE short friendly sentence presenting it to the user — never mention JSON, tools, URLs or engines.",
     },
   ];
-  const composed = await spendLane(engineUsed, SYSTEM_KODER, composerMsgs, TALLY);
+  const composed = await spendLane(engineUsed, SYSTEM_KODER, composerMsgs, TALLY, orUserKey);
   let text = composed.text || "Here it is — freshly generated for you.";
   // presenter honesty, the other half: WITH the asset attached the composer
   // can still drift into failure talk — the asset DID land, so normalize the
