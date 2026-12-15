@@ -1260,7 +1260,7 @@ const PRIME_VISION = "prime-vision"; // vision-tuned
 // Ollama pulls the model — fail-open, the chain answers when it's up).
 const PRIME_MODELS = new Set([PRIME_FLAG, PRIME_FLASH, PRIME_VISION, "prime-v1-vision", "prime-nolimit"]);
 
-const KNOWN_MODELS = new Set([PRIMARY, GLM_FIRST, KIMI_K2, "glm-4.6", PRIME_FLAG, PRIME_FLASH, PRIME_VISION, "prime-v1-vision", "prime-nolimit"]);
+const KNOWN_MODELS = new Set([PRIMARY, GLM_FIRST, KIMI_K2, "glm-4.6", "glm-5.3", "glm-5.3-flash", PRIME_FLAG, PRIME_FLASH, PRIME_VISION, "prime-v1-vision", "prime-nolimit"]);
 
 // ---- Studio text ladder (gen.pollinations.ai) — the arena ranking ----
 // The ONLY text gateway reachable from Vercel: the z.ai gateway and the prime
@@ -1372,18 +1372,19 @@ async function plChat(
   };
   // fleet order: keyed → the picked catalog model on the gen host, then the
   // classic host. Keyless → the picked model (in case its tier opens), then
-  // the live keyless lane. Trimmed to TWO hops with a 15s per-call timeout —
-  // 4 hops × 30s could eat the whole function window before the chain even
-  // reached the emergency lanes.
-  const classic = model === "openai-fast" || model === "openai";
+  // the REAL keyless lane — text-host openai-fast (the gen host 401s every
+  // model keyless, so a gen-only keyless fleet was a guaranteed dead walk).
+  // Trimmed to THREE hops with a 15s per-call timeout — more hops could eat
+  // the whole function window before the chain reached the emergency lanes.
+  const classic = model === "openai-fast" || model === "openai" || model === "auto";
   const fleet: { url: string; model: string }[] = classic
     ? [
-        { url: PL_TXT, model },
+        { url: PL_TXT, model: model === "auto" ? "openai-fast" : model },
         { url: PL_TXT, model: model === "openai-fast" ? "openai" : "openai-fast" },
       ]
     : [
         { url: PL_GEN, model },
-        { url: PL_GEN, model: "openai/gpt-5.4-nano" },
+        ...(key ? [{ url: PL_GEN, model: "openai/gpt-5.4-nano" }] : [{ url: PL_TXT, model: "openai-fast" }]),
       ];
   let sawBudget = false;
   for (const f of fleet) {
@@ -1399,6 +1400,21 @@ async function plChat(
 // headroom. A dead lane 429s in ~100ms (a missing model 404s in ~200ms), so
 // probing them is nearly free. Tried in order; the first live one answers.
 const FALLBACK_MODELS = [KIMI_K2, GLM_FIRST, "dpsk-4.1-flash", "dpsk-4.1", "glm-4.6", "argon-1.0"];
+
+// ---- LOGGED-IN heavy fleet — the arena login mechanic ----
+// On the arena, signed-in accounts get the real leaderboard models; anonymous
+// users get the thin free tier. Here: a pick whose own lane is premium (the
+// gen host 401s keyless) walked a DEAD chain for signed-in users — pl lane
+// dead → pl:auto dead → outage bubble. Now every signed-in account (uid)
+// gets the strongest REAL free fleet behind their pick: glm-5.3 and glm-4.6
+// (arena #36 free), kimi-k2, dpsk — all verified live on the internal
+// gateway (probe 2026-12-15). Anonymous users keep the light chain (shared
+// quota protection). The engine label always names what ACTUALLY answered.
+function heavyFleet(pick: string): string[] {
+  if (/kimi/i.test(pick)) return ["kimi-k2", "glm-5.3", "glm-4.6", GLM_FIRST];
+  if (/deepseek|dpsk/i.test(pick)) return ["dpsk-4.1", "glm-5.3", "glm-4.6", "kimi-k2", GLM_FIRST];
+  return ["glm-5.3", "glm-4.6", "kimi-k2", GLM_FIRST];
+}
 
 // ---- OpenRouter — every model on one OpenAI-compatible endpoint ----
 // "for my every fields use openrouter every model possible": every text field
@@ -2359,10 +2375,14 @@ async function chatPost(req: Request) {
   // keyless pollinations lane, and keyed free OpenRouter rungs last. Premium
   // arena models are explicit picks only — never default rungs.
   const OR_RUNGS = OR_KEY() ? ARENA_CHAIN : [];
+  // signed-in accounts get the heavy free fleet behind premium picks (the
+  // arena login mechanic); guests keep the light chain — shared quota stays
+  // protected and BYOK lane 0 already rode for key owners either way
+  const heavy = uid ? heavyFleet(chosen) : [];
   const chain: string[] = orPick
     ? [chosen, ...ARENA_CHAIN, PL_FREE, ...FALLBACK_MODELS] // OpenRouter pick leads; leaderboard + free net catch a dead/dry key
     : plPick
-      ? [`pl:${plPick}`, PL_FREE, ...OR_RUNGS]
+      ? [`pl:${plPick}`, PL_FREE, ...OR_RUNGS, ...heavy] // premium pick → keyless fleet → heavy real lanes (logged-in)
       : PRIME_MODELS.has(chosen)
         ? [chosen, ...OR_RUNGS, PL_FREE, ...FALLBACK_MODELS]
         : [chosen, ...FALLBACK_MODELS.filter(m => m !== chosen), PL_FREE, ...OR_RUNGS, PRIME_FLASH, PRIME_FLAG];
@@ -2399,6 +2419,19 @@ async function chatPost(req: Request) {
   const raceSet = [...new Set([chosen, PL_FREE, PRIME_FLASH, PRIME_FLAG, ...OR_RUNGS])];
   const rest = chain.filter(e => !raceSet.includes(e));
   if (!act) {
+    // lane fidelity (arena rule: picking a model means THAT model answers):
+    // an explicit direct pick — glm-5.3 / glm-4.6 / kimi-k2 / glm-4.5-flash /
+    // prime / or:* — is answered BY its own lane first; the race below only
+    // catches its failure. Premium arena picks skip this (their pl lane is
+    // dead keyless — racing the pool answers in ~10s instead of burning 30s).
+    if (!plPick && !pastDeadline()) {
+      const own = await spendLane(chosen, sys, chatText, TALLY, orUserKey);
+      if (own && own.text && !own.quota) {
+        const a0 = parseAction(own.text);
+        if (a0) { actText = own.text; engineUsed = chosen; act = a0; }
+        else return done(await maybeFileAsset({ ok: true, text: withSources(own.text, mode, lastSearch), engine: chosen || "xr-code", mode, vision: visionBlock || undefined }));
+      }
+    }
     const win = await raceChain(raceSet, sys, chatText, TALLY, orUserKey);
     if (win) {
       const a = parseAction(win.text);
@@ -2407,7 +2440,7 @@ async function chatPost(req: Request) {
         engineUsed = win.engine;
         act = a;
       } else {
-        return done(await maybeFileAsset({ ok: true, text: withSources(win.text, mode, lastSearch), engine: "xr-code", mode, vision: visionBlock || undefined }));
+        return done(await maybeFileAsset({ ok: true, text: withSources(win.text, mode, lastSearch), engine: win.engine || "xr-code", mode, vision: visionBlock || undefined }));
       }
     }
     // the race came back empty — keyless pollinations 429s per-second and the
@@ -2419,7 +2452,7 @@ async function chatPost(req: Request) {
       if (again && again.text && !again.quota) {
         const a = parseAction(again.text);
         if (a) { actText = again.text; engineUsed = "pl-retry"; act = a; }
-        else return done(await maybeFileAsset({ ok: true, text: withSources(again.text, mode, lastSearch), engine: "xr-code", mode, vision: visionBlock || undefined }));
+        else return done(await maybeFileAsset({ ok: true, text: withSources(again.text, mode, lastSearch), engine: "pl-retry", mode, vision: visionBlock || undefined }));
       }
     }
   }
@@ -2434,7 +2467,7 @@ async function chatPost(req: Request) {
       if (retry.text) {
         const a2 = parseAction(retry.text);
         if (a2) { actText = retry.text; engineUsed = chosen; act = a2; break; }
-        return done(await maybeFileAsset({ ok: true, text: withSources(retry.text, mode, lastSearch), engine: "xr-code", mode, vision: visionBlock || undefined }));
+        return done(await maybeFileAsset({ ok: true, text: withSources(retry.text, mode, lastSearch), engine: chosen || "xr-code", mode, vision: visionBlock || undefined }));
       }
       continue;
     }
@@ -2447,7 +2480,7 @@ async function chatPost(req: Request) {
       act = a;
       break;
     }
-    return done(await maybeFileAsset({ ok: true, text: withSources(t, mode, lastSearch), engine: "xr-code", mode, vision: visionBlock || undefined }));
+    return done(await maybeFileAsset({ ok: true, text: withSources(t, mode, lastSearch), engine: engine || "xr-code", mode, vision: visionBlock || undefined }));
   }
   if (!actText || !act) {
     const out = googleOutage();
