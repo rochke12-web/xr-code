@@ -4,8 +4,11 @@ import path from "path";
 import { randomUUID } from "crypto";
 import { assetDir } from "./asset-dir";
 import { firebaseDb } from "./firebase-server";
+import { r2Put, r2Get } from "./r2";
 
 // Asset storage that works on BOTH hosts:
+//  · Cloudflare R2 (when the owner's token is wired) — every produced file
+//    PUTs to the bucket first; durable on Vercel AND the mirror, zero-egress
 //  · local / sandbox mirror — plain files under db/assets (fast, persistent)
 //  · Vercel — the serverless filesystem is READ-ONLY outside /tmp, so every
 //    db/assets write threw EROFS and every finished paint was discarded
@@ -78,6 +81,15 @@ function extOf(mime: string): string {
 
 /** Store arbitrary bytes (any size) + optional download filename. */
 export async function saveAssetBytes(buf: Buffer, mime: string, name?: string): Promise<string> {
+  // R2 first — the URL contract stays identical (/api/asset/<id>__<name>),
+  // the asset route reads back through loadAssetBytes. Falls through to the
+  // Firestore/disk stores when R2 is unconfigured or the PUT fails.
+  try {
+    const id = randomUUID().replace(/-/g, "").slice(0, 20);
+    const key = name ? `${id}__${name}` : `${id}.${extOf(mime)}`;
+    const stored = await r2Put(key, buf, mime);
+    if (stored) return `/api/asset/${stored}`;
+  } catch { /* never break a save on the R2 attempt */ }
   if (ON_VERCEL) {
     try {
       if (buf.length > 128 * 1024 * 1024) throw new Error("file too big (128MB cap)");
@@ -124,8 +136,17 @@ export async function saveAssetBytes(buf: Buffer, mime: string, name?: string): 
   return `/api/asset/${store}`;
 }
 
-/** Read back ANY stored asset (Firestore single/chunked first, disk second). */
+/** Read back ANY stored asset (R2 first, Firestore single/chunked, disk). */
 export async function loadAssetBytes(id: string): Promise<{ buf: Buffer; mime: string; name: string | null } | null> {
+  // R2 — the object key IS the asset id produced by saveAssetBytes; no
+  // metadata lookup needed (mime rides on the object's Content-Type).
+  try {
+    const got = await r2Get(id);
+    if (got) {
+      const name = id.includes("__") ? id.split("__").slice(1).join("__") : null;
+      return { buf: got.buf, mime: got.mime, name };
+    }
+  } catch { /* fall through to the other stores */ }
   if (ON_VERCEL) {
     try {
       // produced-file URLs carry `__<name>` — the doc lives under the bare hex id

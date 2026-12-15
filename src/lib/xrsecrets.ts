@@ -28,6 +28,15 @@ export const XR_SECRETS = {
   // Set OPENROUTER_API_KEY as a Vercel env var (it wins over this fallback);
   // empty fallback = the OR lanes skip in ms and the existing chains answer.
   OPENROUTER_API_KEY: "",
+  // Cloudflare R2 (free 10 GB byte store, zero egress) — produced files
+  // (zip / html / mp4 / builds) persist here first; empty fallbacks keep
+  // the Firestore/disk stores serving. Paste the four values from the R2
+  // API token (dash.cloudflare.com → R2 → Manage R2 API Tokens), or set
+  // them as R2_* Vercel env vars which win over these.
+  R2_ACCOUNT_ID: "",
+  R2_ACCESS_KEY_ID: "",
+  R2_SECRET_ACCESS_KEY: "",
+  R2_BUCKET: "",
 };
 
 // ---- ZAI config materialization (server boot, once per process) ----
