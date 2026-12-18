@@ -53,12 +53,19 @@ const VIDEO_RANKING: Record<string, string> = {
   "gemini-omni-1.2-flash": "google/gemini-omni-1.2-flash", // arena #1 · $0.70
   "gemini-omni-1.1-flash": "google/gemini-omni-1.1-flash", // #2/#3 · $1.00
   "grok-imagine-1.5": "x-ai/grok-imagine-video-1.5",       // #4
+  "grok-imagine-1.5-lite": "x-ai/grok-imagine-video-1.5-lite", // new lite lane (verified gen catalog 2026-12-18)
   "seedance-2.0": "bytedance/seedance-2.0",                // #5 · $1.66
   "seedance-2.5": "bytedance/seedance-2.5",                // #6 · $2.31
+  "seedance-2.5-flash": "bytedance/seedance-2.5-flash",    // new fast seedance
   "wan-3.0": "alibaba/wan-3.0",                            // #7 · $2.00
+  "happywan": "alibaba/happywan",                          // new alibaba lane
   "flux-3-video": "black-forest-labs/flux-3-max",          // #9 · $0.85
+  "flux-3.1-video": "black-forest-labs/flux-3.1-video",    // newest FLUX film engine
   "minimax-h3": "minimax/minimax-h3-max",                  // #11 · $0.80
+  "minimax-h3-max": "minimax/minimax-h3-max",              // explicit max lane
+  "muse-video-2": "meta/muse-video-2",                     // new muse film engine
   "happyhorse-1.0": "alibaba/happyhorse-1.1",              // #12
+  "kling-v4-flash": "kwaivgi/kling-v4.0-flash",            // newest kling generation
   "kling-v3-pro": "kwaivgi/kling-v3.0-pro",                // #31 successor
   "kling-v3-std": "kwaivgi/kling-v3.0-std",
   "veo-3.1-fast": "google/veo-3.1-fast",                   // #16 · $1.20

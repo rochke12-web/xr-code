@@ -1275,7 +1275,10 @@ const KNOWN_MODELS = new Set([PRIMARY, GLM_FIRST, KIMI_K2, "glm-4.6", "glm-5.3",
 // exact gen-host catalog ids; raw "publisher/model" ids pass through; keyless
 // picks fall through to the free fleet in ms.
 const SEARCH_RANKING: Record<string, string> = {
+  "gemini-4-hydrogen": "google/gemini-4-hydrogen",      // the newest Gemini tier — grounded family head (verified gen catalog 2026-12-18)
+  "qwen4-max": "qwen/qwen4-max",                        // newest qwen flagship
   "qwen3.8-max": "qwen/qwen3.8-max",                    // arena #2 · blended $5/M
+  "gpt-6.3-astra": "openai/gpt-6.3-astra",              // newest OpenAI flagship
   "gpt-5.6-sol": "openai/gpt-5.6-sol",                  // #3 · $16/M
   "claude-opus-4.6": "anthropic/claude-opus-4.6",       // #4
   "gpt-5.5": "openai/gpt-5.5",                          // #5
@@ -1285,9 +1288,11 @@ const SEARCH_RANKING: Record<string, string> = {
   "claude-opus-4.7": "anthropic/claude-opus-4.7",       // #9 · $0.21/task
   "gpt-6.1-sol": "openai/gpt-6.1-sol",                  // #10 · $8/M
   "claude-fable-5": "anthropic/claude-fable-5",         // #11
+  "claude-sonnet-5.5": "anthropic/claude-sonnet-5.5",   // new Anthropic mid-tier
   "claude-sonnet-4.6": "anthropic/claude-sonnet-4.6",   // #13 · $6/M
   "claude-opus-5.5": "anthropic/claude-opus-5.5",       // #15
   "gemini-3.1-pro": "google/gemini-3.1-pro-preview",    // #16 grounding · $12.83/M
+  "glm-5.4": "z-ai/glm-5.4",                            // newest GLM flagship
   "gemini-3-flash": "google/gemini-3-flash-preview",    // #23 grounding · $3.21/M
   "gpt-6.2-astra": "openai/gpt-6.2-astra",              // #24
   "claude-sonnet-5": "anthropic/claude-sonnet-5",       // #26 · $8/M
@@ -1295,6 +1300,7 @@ const SEARCH_RANKING: Record<string, string> = {
   "gpt-6-sol": "openai/gpt-6-sol",                      // #29 · $4/M
   "grok-4.3": "x-ai/grok-4.3",                          // #33 · $2.19/M
   "gpt-6-luna": "openai/gpt-6-luna",                    // #35 · $0.20/M — absurd value
+  "minimax-m4": "minimax/minimax-m4",                   // newest minimax
   "sonar": "perplexity/sonar",                          // Sonar Pro #42
 };
 const SEARCH_DEFAULT = "qwen/qwen3.8-max"; // top real model of the search ranking
@@ -1308,25 +1314,42 @@ const PL_TXT = "https://text.pollinations.ai/openai";
 const PL_BUDGET_ERR = /reached its budget|valid api key is required|raise the key budget|enter\.pollinations\.ai\/(edit-key|keys)/i;
 const PL_FREE = "pl:auto"; // keyless fleet — rotates every live lane until one answers
 const PL_RANKING: Record<string, string> = {
+  "gemini-4-hydrogen": "google/gemini-4-hydrogen",   // newest Gemini tier (verified gen catalog 2026-12-18)
   "gemini-4-carbon": "google/gemini-4-carbon",       // arena #1
   "gemini-4-neon": "google/gemini-4-neon",           // #2
   "gemini-4-argon": "google/gemini-4-argon",         // #3
   "claude-fable-5": "anthropic/claude-fable-5.2",    // #31 (fable-5 was #4/#19)
   "muse-wonder": "meta/muse-wonder-1.0",             // #6
+  "muse-ember": "meta/muse-ember",                   // new muse tier
+  "gpt-6.3-astra": "openai/gpt-6.3-astra",           // newest OpenAI flagship
   "gpt-6-astra": "openai/gpt-6.2-astra",             // #7/#48
   "claude-opus-5.5": "anthropic/claude-opus-5.5",    // #9
+  "claude-sonnet-5.5": "anthropic/claude-sonnet-5.5", // new Anthropic mid-tier
   "claude-opus-4.7": "anthropic/claude-opus-4.7",    // #5/#11
   "claude-opus-4.6": "anthropic/claude-opus-4.6",    // #8/#10
   "gpt-6.1-sol": "openai/gpt-6.1-sol",               // #12
+  "gpt-6.1-terra": "openai/gpt-6.1-terra",           // free terra lane
   "muse-spark-1.2": "meta/muse-spark-1.2",           // #13
   "muse-spark-1.3": "meta/muse-spark-1.3",           // #18
   "kimi-k3.1-pro": "moonshotai/kimi-k3.1-pro",       // #17
+  "kimi-k3.1-pro-highspeed": "moonshotai/kimi-k3.1-pro-highspeed", // fast variant
   "gpt-5.6-sol": "openai/gpt-5.6-sol",               // #22
+  "glm-5.4": "z-ai/glm-5.4",                         // newest GLM flagship
   "glm-5.3-flash": "z-ai/glm-5.3-flash",             // #30
   "glm-5.3": "z-ai/glm-5.3",                         // #36
+  "glm-5.3-flashx": "z-ai/glm-5.3-flashx",           // flash ultra tier
   "grok-4.7": "x-ai/grok-4.7",                       // #98
+  "grok-4.6": "x-ai/grok-4.6",                       // free grok lane
+  "qwen4-max": "qwen/qwen4-max",                     // newest qwen flagship
   "qwen3.8-max": "qwen/qwen3.8-max",                 // #34
-  "deepseek-v4.1-flash": "deepseek/deepseek-v4.1-flash", // #115
+  "minimax-m4": "minimax/minimax-m4",                // newest minimax
+  "deepseek-v4.1-flash": "deepseek/deepseek-v4.1-flash",
+  "deepseek-v4.1-flash-1214": "deepseek/deepseek-v4.1-flash-1214", // newest dated snapshot
+  "step-5": "stepfun/step-5",                        // new stepfun flagship
+  "hy4-flash": "tencent/hy4-flash",                  // free tencent lane
+  "mistral-5-flash": "mistralai/mistral-5-flash",    // new mistral generation
+  "inkling-2-small": "thinkingmachines/inkling-2-small", // new lab entry
+  "mercury-3": "inception/mercury-3",                // diffusion LLM, gen-host exclusive
   "minimax-m3.1": "minimax/minimax-m3.1-flash",      // ~#100
   "gemini-3.8-flash": "google/gemini-3.8-flash",     // #25
   "mimo-v2.6-pro": "xiaomi/mimo-v2.6-pro",           // #15

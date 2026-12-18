@@ -122,40 +122,54 @@ const OR_CATALOG: Record<string, string> = {
   "gemini-4-carbon": "google/gemini-4-carbon",
   "gemini-4-neon": "google/gemini-4-neon",
   "gemini-4-argon": "google/gemini-4-argon",
+  "gemini-4-hydrogen": "google/gemini-4-hydrogen", // the newest Gemini 4 tier (verified OR catalog 2026-12-18)
   "gemini-3.8-flash": "google/gemini-3.8-flash",
   "gemini-3.1-pro": "google/gemini-3.1-pro-preview",
   "gemini-3-flash": "google/gemini-3-flash-preview",
   "claude-fable-5": "anthropic/claude-fable-5.2",
   "claude-fable-5.1": "anthropic/claude-fable-5.1",
   "claude-opus-5.5": "anthropic/claude-opus-5.5",
+  "claude-sonnet-5.5": "anthropic/claude-sonnet-5.5", // new Anthropic mid-tier
   "claude-opus-5": "anthropic/claude-opus-5",
   "claude-opus-4.7": "anthropic/claude-opus-4.7",
   "claude-opus-4.6": "anthropic/claude-opus-4.6",
   "claude-sonnet-5": "anthropic/claude-sonnet-5",
   "claude-sonnet-4.6": "anthropic/claude-sonnet-4.6",
+  "gpt-6.3-astra": "openai/gpt-6.3-astra",           // newest OpenAI flagship
   "gpt-6-astra": "openai/gpt-6.2-astra",
   "gpt-6.2-astra": "openai/gpt-6.2-astra",
   "gpt-6.1-sol": "openai/gpt-6.1-sol",
+  "gpt-6.1-terra": "openai/gpt-6.1-terra",
   "gpt-6.2-sol": "openai/gpt-6.2-sol",
   "gpt-6-sol": "openai/gpt-6-sol",
   "gpt-6-luna": "openai/gpt-6-luna",
   "gpt-5.6-sol": "openai/gpt-5.6-sol",
   "gpt-5.5": "openai/gpt-5.5",
-  "muse-wonder": "meta/muse-wonder-1.0",
+  "muse-wonder": "meta/muse-wonder",
+  "muse-ember": "meta/muse-ember",                   // new muse tier
   "muse-spark-1.2": "meta/muse-spark-1.2",
   "muse-spark-1.3": "meta/muse-spark-1.3",
   "kimi-k3.1-pro": "moonshotai/kimi-k3.1-pro",
-  "kimi-k2": "moonshotai/kimi-k2",
+  "kimi-k2": "moonshotai/kimi-k2.6",                 // kimi-k2 retired on OR → same-family successor (was a dead 404 lane)
+  "glm-5.4": "z-ai/glm-5.4",                         // newest GLM flagship
   "glm-5.3": "z-ai/glm-5.3",
   "glm-5.3-flash": "z-ai/glm-5.3-flash",
   "glm-4.6": "z-ai/glm-4.6",
   "glm-4.5-flash": "z-ai/glm-4.5-flash",
   "grok-4.7": "x-ai/grok-4.7",
+  "grok-4.6": "x-ai/grok-4.6",
   "grok-4.3": "x-ai/grok-4.3",
-  "qwen3.8-max": "qwen/qwen3.8-max",
+  "qwen3.8-max": "qwen/qwen3.8-max-0902",            // qwen3.8-max vanished from OR → the dated snapshot is the same-gen lane (was a dead 404)
+  "qwen4-max": "qwen/qwen4-max",                     // newest qwen flagship
+  "minimax-m4": "minimax/minimax-m4",                // newest minimax
   "deepseek-v4.1-flash": "deepseek/deepseek-v4.1-flash",
+  "deepseek-v4.1-flash-1214": "deepseek/deepseek-v4.1-flash-1214",
   "minimax-m3.1": "minimax/minimax-m3.1-flash",
   "mimo-v2.6-pro": "xiaomi/mimo-v2.6-pro",
+  "step-5": "stepfun/step-5",                        // new stepfun flagship
+  "hy4-flash": "tencent/hy4-flash",                  // new tencent flash lane
+  "inkling-2-small": "thinkingmachines/inkling-2-small",
+  "mistral-5-flash": "mistralai/mistral-5-flash",
   "sonar": "perplexity/sonar",
   "auto": "openrouter/auto",
 };
@@ -180,7 +194,7 @@ Object.assign(OR_CATALOG, {
   "gpt-mini": "openai/gpt-5.6-terra",
   "mistral": "mistralai/mistral-large-4-0",
   "llama": "meta-llama/llama-3.3-70b-instruct",
-  "deepseek-r1": "deepseek/deepseek-r1",
+  "deepseek-r1": "deepseek/deepseek-r1-0528", // bare deepseek-r1 retired on OR → the dated snapshot (was a dead 404)
 });
 
 // the picked model decides which saved key rides, in preference order
