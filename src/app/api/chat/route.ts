@@ -2454,11 +2454,15 @@ async function chatPost(req: Request) {
   // lane Vercel can reach besides keyless pollinations — one 502 on the
   // gateway box used to leave the race with a single lane and an outage
   // bubble); the sequential net below then retries PL_FREE + both primes.
-  // WHILE THE PRIME BREAKER IS ARMED the two dead prime lanes are swapped for
-  // the fast Z.ai flash brain instead — racing a known-429 lane only burns
-  // 20s+ of window; racing glm-5.3-flash answers in ~1s (speed directive
-  // 2026-12-19: any type of reply must be the fastest the healthy lanes allow).
-  const raceSet = [...new Set([chosen, PL_FREE, ...(primeDead() ? [GLM_FAST] : [PRIME_FLASH, PRIME_FLAG]), ...OR_RUNGS])];
+  // GLM_FAST (glm-5.3-flash, the fast Z.ai brain) races in EVERY heat: when
+  // the prime lanes are healthy it's just one more runner (first real answer
+  // wins — prime usually still beats it on quality-lane latency), and when
+  // the gateway burst-429s mid-burst the heat still lands a ~1s answer
+  // instead of draining 25s into the sequential net (speed directive
+  // 2026-12-19: any type of reply must be the fastest the healthy lanes
+  // allow). WHILE THE PRIME BREAKER IS ARMED the two dead prime lanes drop
+  // out entirely — racing a known-429 lane only burns 20s+ of window.
+  const raceSet = [...new Set([chosen, PL_FREE, GLM_FAST, ...(primeDead() ? [] : [PRIME_FLASH, PRIME_FLAG]), ...OR_RUNGS])];
   const rest = chain.filter(e => !raceSet.includes(e));
   if (!act) {
     // lane fidelity (arena rule: picking a model means THAT model answers):
