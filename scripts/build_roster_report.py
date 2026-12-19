@@ -147,7 +147,53 @@ for i, (k, v) in enumerate(rows2):
     ws2.cell(row=rn, column=2).font = Font(name=FONT_NAME, size=11, color=PRIMARY)
 auto_fit_columns(ws2, min_width=8, max_width=100, header_row=4, data_start_row=5)
 
+
+# ---- Sheet 3: speed optimization (2026-12-19, commits 6185a80d + c7367322) ----
+ws3 = wb.create_sheet("Speed Optimization")
+setup_sheet(ws3, title="Reply-Speed Optimization — before / after (same day, prod)", last_col=5)
+h3 = ["Pick", "Before (ms)", "After (ms)", "Engine after"]
+for ci, h in enumerate(h3, start=2):
+    ws3.cell(row=4, column=ci, value=h)
+style_header_row(ws3, row_num=4, col_start=2, col_end=5)
+BA = [
+    ("prime-v1-flash (direct)", 48735, 1134, "prime-v1-flash (real engine, fidelity kept)"),
+    ("prime-v1 (direct)",       47973, 1419, "prime-v1 (real engine, fidelity kept)"),
+    ("kimi-k3.1-pro",           25554, 1592, "prime-v1-flash (race winner)"),
+    ("gemini-4-carbon",         29816, 4244, "glm-5.3-flash / prime (race winner)"),
+    ("gemini-4-neon",           29129, 3866, "prime-v1 (race winner)"),
+    ("gpt-6.3-astra",           28326, 5392, "prime-v1 (race winner)"),
+    ("qwen4-max",               31237, 4350, "prime-v1-flash (race winner)"),
+    ("or:auto (alias)",         24884, 2615, "prime-v1-flash (race winner)"),
+    ("auto (router)",            5992, 1867, "gemini-4-neon (arena lane)"),
+    ("claude-opus-5.5",          1350,  442, "glm-5.3-flash (fast lane wins races)"),
+]
+for i, (k, b, a, e) in enumerate(BA):
+    rn = 5 + i
+    for ci, v in enumerate([k, b, a, e], start=2):
+        ws3.cell(row=rn, column=ci, value=v)
+    style_data_row(ws3, row_num=rn, col_start=2, col_end=5, row_index=i)
+    ws3.cell(row=rn, column=4).font = Font(name=FONT_NAME, size=11, color=ACCENT_POSITIVE)
+    ws3.cell(row=rn, column=3).font = Font(name=FONT_NAME, size=11, color=ACCENT_NEGATIVE)
+tr3 = 5 + len(BA)
+med_before = sorted(x[1] for x in BA)[len(BA)//2]
+med_after = sorted(x[2] for x in BA)[len(BA)//2]
+for ci, v in enumerate(["MEDIAN of the 10 retested picks", med_before, med_after, "≈11x faster median"], start=2):
+    ws3.cell(row=tr3, column=ci, value=v)
+style_total_row(ws3, row_num=tr3, col_start=2, col_end=5)
+n3 = tr3 + 2
+notes3 = [
+    "Mechanism 1 — prime circuit breaker: an explicit gateway 429 arms a 60s breaker; own-lane prime attempts are skipped and the dead prime lanes drop out of the race (commit 6185a80d).",
+    "Mechanism 2 — GLM fast lane races in EVERY heat: glm-5.3-flash joins each race, first real answer wins. Healthy gateway: prime own-lane fidelity untouched for direct prime picks. Burst-429: the heat lands a ~1s answer instead of draining 25s into the sequential net (commit c7367322).",
+    "Trade-off: premium arena picks (pl:* lanes are dead keyless) may now show the fast GLM engine label when it wins the race — same design as before (their own lane never answered), just faster.",
+    "Untouched root cause: the Prime gateway's single upstream credential still 429s under sustained load; the app now degrades to ~1-2s GLM answers instead of 25-48s stalls. Adding upstream keys in the gateway dashboard restores prime as the race winner.",
+]
+for j, n in enumerate(notes3):
+    c = ws3.cell(row=n3 + j, column=2, value=n)
+    c.font = font_caption()
+auto_fit_columns(ws3, min_width=8, max_width=90, header_row=4, data_start_row=5)
+
 wb.properties.creator = "Z.ai"
+
 os.makedirs(os.path.dirname(OUT), exist_ok=True)
 wb.save(OUT)
 print("saved", OUT)
