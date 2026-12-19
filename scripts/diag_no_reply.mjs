@@ -13,7 +13,8 @@ const mint = (uid) => {
 };
 const OUTAGE = /warming up|unreachable|busy/i;
 
-for (const model of ["auto", "glm-4.5-flash", "gemini-4-hydrogen", "claude-opus-5.5"]) {
+const picks = process.argv[2] ? [process.argv[2]] : ["auto", "glm-4.5-flash", "gemini-4-hydrogen", "claude-opus-5.5"];
+for (const model of picks) {
   const t = Date.now();
   let status = 0, body = "";
   try {
