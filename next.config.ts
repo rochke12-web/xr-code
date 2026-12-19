@@ -12,6 +12,19 @@ const nextConfig: NextConfig = {
   // uploads…) → package grew past the deploy size budget and deploys failed.
   // Pin the trace root and strip everything the production server never reads.
   outputFileTracingRoot: __dirname,
+  // generator-function + async-function (transitive deps of the util polyfill
+  // → is-generator-function → es-abstract chain, via the z-ai SDK) ship a
+  // require.mjs entry the NFT tracer misses: the standalone/Vercel bundle
+  // creates node_modules/<pkg> but leaves require.mjs out, so any route whose
+  // bundle touches it 500s at boot with MODULE_NOT_FOUND (chat/serp/imagine
+  // went down 2026-12-19). Force both packages into the trace — tiny,
+  // deterministic, drift-proof.
+  outputFileTracingIncludes: {
+    "/**": [
+      "./node_modules/generator-function/**/*",
+      "./node_modules/async-function/**/*",
+    ],
+  },
   outputFileTracingExcludes: {
     "*": [
       "./.git/**/*",
