@@ -1261,6 +1261,20 @@ const PRIME_VISION = "prime-vision"; // vision-tuned
 const PRIME_MODELS = new Set([PRIME_FLAG, PRIME_FLASH, PRIME_VISION, "prime-v1-vision", "prime-nolimit"]);
 
 const KNOWN_MODELS = new Set([PRIMARY, GLM_FIRST, KIMI_K2, "glm-4.6", "glm-5.3", "glm-5.3-flash", PRIME_FLAG, PRIME_FLASH, PRIME_VISION, "prime-v1-vision", "prime-nolimit"]);
+// the fast Z.ai brain lane — the race's standby engine while the Prime
+// gateway is circuit-broken (see primeDead below)
+const GLM_FAST = "glm-5.3-flash";
+// Prime circuit breaker: the owner's gateway answers a hard upstream 429 only
+// AFTER its internal ~20s retry sweep, so one dead prime attempt costs 20s+
+// of the request window — and the old walk then burned the SAME dead lane
+// again in the race (own-lane 20s + race 20s → deadline → outage bubble at
+// ~48s while healthy Z.ai lanes sat unused in `rest`). Remember the 429 for
+// 60s: own-lane prime attempts are skipped and the race swaps the two prime
+// lanes for the fast GLM flash brain — prime picks answer in ~1-2s during a
+// quota storm instead of 25-48s. Nothing resets the breaker except expiry:
+// it arms only on an explicit 429 and re-opens 60s later.
+let PRIME_DEAD_UNTIL = 0;
+const primeDead = (): boolean => Date.now() < PRIME_DEAD_UNTIL;
 
 // ---- Studio text ladder (gen.pollinations.ai) — the arena ranking ----
 // The ONLY text gateway reachable from Vercel: the z.ai gateway and the prime
@@ -1540,7 +1554,7 @@ async function orChat(
 // Anthropic-style /v1/messages caller. Returns text or null (null = any
 // failure — the caller's chain just moves to the next engine).
 async function primeChat(sys: string, msgs: { role: "user" | "assistant"; content: string }[], model: string): Promise<{ text: string; tokens: number } | null> {
-  if (!PRIME_BASE || !PRIME_KEY) return null;
+  if (!PRIME_BASE || !PRIME_KEY || primeDead()) return null;
   try {
     // Anthropic messages must alternate roles and start with a user turn.
     const clean: { role: "user" | "assistant"; content: string }[] = [];
@@ -1569,6 +1583,7 @@ async function primeChat(sys: string, msgs: { role: "user" | "assistant"; conten
       }),
       new Promise<null>(r => setTimeout(() => r(null), Math.min(27_000, Math.max(7_000, leftMs() - 3_000)))),
     ])) as Response | null;
+    if (res && res.status === 429) PRIME_DEAD_UNTIL = Date.now() + 60_000; // arm the breaker
     if (!res || !res.ok) return null;
     const d = (await res.json()) as { content?: { type?: string; text?: string }[]; usage?: { input_tokens?: number; output_tokens?: number } };
     const parts = Array.isArray(d?.content) ? d.content : [];
@@ -2439,7 +2454,11 @@ async function chatPost(req: Request) {
   // lane Vercel can reach besides keyless pollinations — one 502 on the
   // gateway box used to leave the race with a single lane and an outage
   // bubble); the sequential net below then retries PL_FREE + both primes.
-  const raceSet = [...new Set([chosen, PL_FREE, PRIME_FLASH, PRIME_FLAG, ...OR_RUNGS])];
+  // WHILE THE PRIME BREAKER IS ARMED the two dead prime lanes are swapped for
+  // the fast Z.ai flash brain instead — racing a known-429 lane only burns
+  // 20s+ of window; racing glm-5.3-flash answers in ~1s (speed directive
+  // 2026-12-19: any type of reply must be the fastest the healthy lanes allow).
+  const raceSet = [...new Set([chosen, PL_FREE, ...(primeDead() ? [GLM_FAST] : [PRIME_FLASH, PRIME_FLAG]), ...OR_RUNGS])];
   const rest = chain.filter(e => !raceSet.includes(e));
   if (!act) {
     // lane fidelity (arena rule: picking a model means THAT model answers):
@@ -2447,7 +2466,10 @@ async function chatPost(req: Request) {
     // prime / or:* — is answered BY its own lane first; the race below only
     // catches its failure. Premium arena picks skip this (their pl lane is
     // dead keyless — racing the pool answers in ~10s instead of burning 30s).
-    if (!plPick && !pastDeadline()) {
+    // Prime picks also skip their own lane while the breaker is armed: the
+    // gateway is known-429 for the next 60s and the attempt would just burn
+    // 20s of window before the race even starts.
+    if (!plPick && !pastDeadline() && !(PRIME_MODELS.has(chosen) && primeDead())) {
       const own = await spendLane(chosen, sys, chatText, TALLY, orUserKey);
       if (own && own.text && !own.quota) {
         const a0 = parseAction(own.text);
